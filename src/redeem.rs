@@ -295,6 +295,13 @@ fn refusal(status: u16, body: &str) -> String {
 }
 
 fn write_document(path: &Path, document: &str) -> Result<(), String> {
+    let save_failed = |error: std::io::Error| {
+        format!(
+            "The licence was issued but could not be saved to {}: {error}. Run the same command \
+             again to save it; the same token and email return the same document.",
+            path.display()
+        )
+    };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|error| {
             format!(
@@ -310,13 +317,15 @@ fn write_document(path: &Path, document: &str) -> Result<(), String> {
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    std::fs::write(path, text).map_err(|error| {
-        format!(
-            "The licence was issued but could not be saved to {}: {error}. Run the same command \
-             again to save it; the same token and email return the same document.",
-            path.display()
-        )
-    })
+    // Staged beside the target and renamed into place: the same-directory
+    // rename is atomic, so the daemon's stamp poll never reads a half-written
+    // document and a crash mid-write leaves the old licence, not a truncated
+    // one.
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".tmp");
+    let staged = std::path::PathBuf::from(staged);
+    std::fs::write(&staged, text).map_err(&save_failed)?;
+    std::fs::rename(&staged, path).map_err(&save_failed)
 }
 
 #[cfg(test)]
@@ -351,6 +360,26 @@ mod tests {
             refusal(400, r#"{"error":"invalid key format"}"#),
             MALFORMED_KEY
         );
+    }
+
+    #[test]
+    fn the_licence_file_lands_whole_and_leaves_no_staging_file() {
+        let dir =
+            std::env::temp_dir().join(format!("myware-voice-redeem-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("licence");
+        write_document(&path, "subject = \"x\"\ntier = \"pro\"\n---\n00\n").expect("write");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "subject = \"x\"\ntier = \"pro\"\n---\n00\n"
+        );
+        let mut staged = path.as_os_str().to_owned();
+        staged.push(".tmp");
+        assert!(
+            !std::path::PathBuf::from(staged).exists(),
+            "the staging file was left behind"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
