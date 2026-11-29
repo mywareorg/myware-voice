@@ -354,8 +354,11 @@ struct Daemon {
     pending_config: Option<Config>,
     config_revision: u64,
     config_error: Option<String>,
-    /// Read once at startup. A licence dropped in while the daemon runs takes
-    /// effect after a restart, like a hotkey change.
+    /// The licence file and its stamp at the last read. The tick reloads it when
+    /// the stamp changes, so unlocking Pro does not need a restart.
+    licence_path: Option<PathBuf>,
+    licence_stamp: Option<Stamp>,
+    /// The tier in force. Kept in step with the licence file on the tick.
     tier: Tier,
     /// When the stop press arrived, for the delivery spans.
     stopped_at: Option<Instant>,
@@ -585,7 +588,7 @@ impl Daemon {
             self.popup = crate::popup::Popup::start();
         }
         if streaming && self.config.stream_online && !self.tier.is_pro() {
-            note("stream_online needs a Pro licence; streaming will use phrase chunks");
+            note("stream_online needs Pro; streaming will use phrase chunks");
         }
         if streaming && self.word_by_word() {
             // The capture is already running, so a cold model load overlaps the
@@ -1339,6 +1342,39 @@ impl Daemon {
         }
     }
 
+    /// Re-read the licence when the file has changed on disk.
+    ///
+    /// This is what makes `myware-voice licence install` (or the settings
+    /// window's `Use a token`) take effect without asking the buyer to restart. A
+    /// deleted or unreadable file is reported once, not on every tick.
+    fn reload_licence(&mut self) {
+        let stamp = self.licence_path.as_deref().and_then(Stamp::of);
+        if stamp == self.licence_stamp {
+            return;
+        }
+        self.licence_stamp = stamp;
+        let entitlement = licence::load();
+        self.tier = entitlement.tier;
+        match &entitlement.note {
+            Some(note) => {
+                note_error(&format!("licence: {note}"));
+                if let Ok(mut status) = self.status.lock() {
+                    status.tier = entitlement.tier;
+                    // Prefixed like the log line: the reason names itself when
+                    // it reaches a status reader or a bug report.
+                    status.licence = Some(format!("licence: {note}"));
+                }
+            }
+            None => {
+                note(&format!("licence: {} in force", entitlement.tier));
+                if let Ok(mut status) = self.status.lock() {
+                    status.tier = entitlement.tier;
+                    status.licence = None;
+                }
+            }
+        }
+    }
+
     /// Put a config in force and record that it landed.
     fn apply_config(&mut self, config: Config) {
         let previous = std::mem::replace(&mut self.config, config);
@@ -1596,6 +1632,12 @@ pub fn run(model_dir: PathBuf) -> Result<()> {
     // Clamped: a zero or negative count is meaningless to ONNX Runtime, and a
     // hundred threads on a laptop makes the decode slower, not faster.
     let threads = config.threads.clamp(1, 16);
+    // The same stamp-and-poll treatment as `config.toml`: a file that appears,
+    // changes or is removed while the daemon runs is picked up on the next tick.
+    // The stamp is taken before the read, so a write racing startup is noticed
+    // rather than being folded into the stamp that is checked against.
+    let licence_path = licence::path().ok();
+    let licence_stamp = licence_path.as_deref().and_then(Stamp::of);
     let entitlement = licence::load();
     if let Some(note) = &entitlement.note {
         note_error(&format!("licence: {note}"));
@@ -1632,7 +1674,10 @@ pub fn run(model_dir: PathBuf) -> Result<()> {
         view.config_error = config_error.clone();
         view.last_error = model_problem.clone();
         view.tier = entitlement.tier;
-        view.licence = entitlement.note.clone();
+        view.licence = entitlement
+            .note
+            .as_ref()
+            .map(|note| format!("licence: {note}"));
     }
 
     if let Some(problem) = &model_problem {
@@ -1698,6 +1743,8 @@ pub fn run(model_dir: PathBuf) -> Result<()> {
         pending_config: None,
         config_revision: 0,
         config_error,
+        licence_path,
+        licence_stamp,
         tier: entitlement.tier,
         stopped_at: None,
         quit_requested: false,
@@ -1739,6 +1786,7 @@ pub fn run(model_dir: PathBuf) -> Result<()> {
             }
             Err(RecvTimeoutError::Timeout) => {
                 daemon.reload_config();
+                daemon.reload_licence();
                 daemon.refresh_seconds();
                 daemon.popup_tick();
                 daemon.stream_tick();

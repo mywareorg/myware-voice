@@ -1,9 +1,10 @@
-//! The visible surface of an otherwise invisible app: settings and history.
+//! The visible surface of an otherwise invisible app: settings, history and the
+//! one-time "Use a token" redemption.
 //!
-//! It reads `config.toml` and `history.tsv` and writes only the former; it never
-//! talks to the running daemon, so a window cannot wedge a recording. The daemon
-//! watches the file and applies what it finds on its next capture, which is why
-//! there is no reload protocol to keep in step.
+//! It reads `config.toml` and `history.tsv`, writes the former, and writes the
+//! licence only when the buyer submits a key. It never talks to the running
+//! daemon, so a window cannot wedge a recording: the daemon watches the config and
+//! licence files and applies what it finds on its own.
 
 use myware_voice::capture;
 use myware_voice::chord::Chord;
@@ -11,8 +12,10 @@ use myware_voice::config::{Clipboard, Config, PasteMethod};
 use myware_voice::history;
 use myware_voice::model;
 use myware_voice::ollama;
+use myware_voice::redeem::{self, Installed};
 use myware_voice::suggest::{self, Kind, Proposal};
 use myware_voice::text as rules;
+use myware_voice::update;
 use myware_ui::buttons::{icon_colored, labelled};
 use myware_ui::rows::{settings_divider, settings_row, switch_row};
 use myware_ui::styles::*;
@@ -158,6 +161,14 @@ enum Message {
     SuggestDone(Result<Vec<Proposal>, String>),
     AcceptSuggestion(usize),
     DismissSuggestion(usize),
+    /// The token and email for "Use a token".
+    UnlockKey(String),
+    UnlockEmail(String),
+    UnlockPro,
+    UnlockDone(Result<Installed, String>),
+    /// Ask myware.org for the current version. Only ever sent by the button.
+    CheckUpdates,
+    UpdatesDone(Result<update::Outcome, String>),
     Refresh,
     /// A pane request arrived from another instance.
     PollRequest,
@@ -198,6 +209,18 @@ struct Settings {
     suggest_done: bool,
     /// A failed suggestion is not a failed config, so it does not share `error`.
     suggest_error: Option<String>,
+    /// The "Use a token" fields. The token is cleared once it is spent; the result
+    /// line is kept so the buyer can read what happened.
+    unlock_key: String,
+    unlock_email: String,
+    unlock_status: Option<String>,
+    unlock_error: Option<String>,
+    unlocking: bool,
+    /// The update check's own line. Kept apart from the licence result because a
+    /// failed check is not a failed unlock, and both can be on screen at once.
+    update_status: Option<String>,
+    update_error: Option<String>,
+    checking_updates: bool,
 }
 
 impl Settings {
@@ -268,6 +291,14 @@ impl Settings {
                 suggesting: false,
                 suggest_done: false,
                 suggest_error: None,
+                unlock_key: String::new(),
+                unlock_email: String::new(),
+                unlock_status: None,
+                unlock_error: None,
+                unlocking: false,
+                update_status: None,
+                update_error: None,
+                checking_updates: false,
             },
             Task::none(),
         )
@@ -490,6 +521,87 @@ impl Settings {
             Message::DismissSuggestion(index) => {
                 if index < self.suggestions.len() {
                     self.suggestions.remove(index);
+                }
+            }
+            Message::UnlockKey(text) => self.unlock_key = text,
+            Message::UnlockEmail(text) => self.unlock_email = text,
+            Message::UnlockPro => {
+                self.unlocking = true;
+                self.unlock_status = None;
+                self.unlock_error = None;
+                // `redeem::install` spawns `curl` and blocks, so it runs on a
+                // plain thread like `SuggestStart`: the executor thread draws the
+                // "Unlocking…" frame, and the timeout inside bounds the wait.
+                let key = self.unlock_key.clone();
+                let email = self.unlock_email.clone();
+                return Task::perform(
+                    async move {
+                        let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = sender.send(redeem::install(&key, &email));
+                        });
+                        receiver.await.unwrap_or_else(|_| {
+                            Err("unlock: the worker stopped without a result".to_string())
+                        })
+                    },
+                    Message::UnlockDone,
+                );
+            }
+            Message::UnlockDone(result) => {
+                self.unlocking = false;
+                match result {
+                    Ok(installed) => {
+                        self.unlock_status = Some(unlock_sentence(&installed));
+                        self.unlock_error = None;
+                        // A spent key does not need to stay on screen.
+                        self.unlock_key.clear();
+                    }
+                    Err(message) => {
+                        self.unlock_status = None;
+                        self.unlock_error = Some(message);
+                    }
+                }
+            }
+            Message::CheckUpdates => {
+                self.checking_updates = true;
+                self.update_status = None;
+                self.update_error = None;
+                // `update::check` spawns `curl` and blocks, so it runs on a plain
+                // thread like `UnlockPro`: the executor thread draws the
+                // "Checking…" frame, and the timeout inside bounds the wait.
+                return Task::perform(
+                    async move {
+                        let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = sender.send(update::check());
+                        });
+                        receiver.await.unwrap_or_else(|_| {
+                            Err("update: the worker stopped without a result".to_string())
+                        })
+                    },
+                    Message::UpdatesDone,
+                );
+            }
+            Message::UpdatesDone(result) => {
+                self.checking_updates = false;
+                match result {
+                    Ok(outcome) => {
+                        self.update_status = Some(outcome.sentence());
+                        self.update_error = None;
+                        // A newer build is opened in the user's browser; nothing
+                        // is downloaded. If no browser opens, the sentence still
+                        // names the page, so this is a log line, not a second
+                        // thing to read.
+                        if outcome.is_newer() {
+                            if let Err(error) = update::open_download_page() {
+                                myware_voice::log::error(&format!("settings: {error}"));
+                            }
+                        }
+                    }
+                    Err(message) => {
+                        self.update_status = None;
+                        self.update_error = Some(message);
+                    }
                 }
             }
             Message::Refresh => self.entries = load_entries(&self.config),
@@ -886,6 +998,100 @@ impl Settings {
         ]
         .spacing(tokens::SPACE_MD)
         .width(Length::Fill);
+
+        body = body.push(settings_divider(scheme));
+        body = body.push(section("Pro", scheme));
+        body = body.push(
+            text("The token and the checkout email unlock Pro. Voice contacts the store once, then works offline.")
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted),
+        );
+        body = body.push(settings_row(
+            "Token",
+            text_input("MYWR-XXXX-XXXX-XXXX-XXXX", self.unlock_key.as_str())
+                .on_input(Message::UnlockKey)
+                .style(pill_input)
+                .width(Length::Fixed(260.0)),
+            scheme,
+        ));
+        body = body.push(settings_row(
+            "Email",
+            text_input("you@example.com", self.unlock_email.as_str())
+                .on_input(Message::UnlockEmail)
+                .style(pill_input)
+                .width(Length::Fixed(260.0)),
+            scheme,
+        ));
+        let unlock_button = button(text("Use a token").size(16.0))
+            .style(color_button(scheme.blue, scheme.on_accent))
+            .height(Length::Fixed(tokens::CONTROL_HEIGHT))
+            .padding([0, 14]);
+        // No `on_press` while a redemption is in flight: a second request would
+        // be a second network call for a key already being spent.
+        let unlock_button = if self.unlocking {
+            unlock_button
+        } else {
+            unlock_button.on_press(Message::UnlockPro)
+        };
+        body = body.push(row![iced::widget::horizontal_space(), unlock_button].width(Length::Fill));
+        let unlock_line = if self.unlocking {
+            text("Unlocking\u{2026}")
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        } else if let Some(error) = &self.unlock_error {
+            text(error.as_str())
+                .size(tokens::TEXT_XS)
+                .color(scheme.danger)
+        } else if let Some(status) = &self.unlock_status {
+            text(status.as_str())
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        } else {
+            text("The token is redeemed once for Voice; after that it works offline.")
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        };
+        body = body.push(unlock_line);
+
+        body = body.push(settings_divider(scheme));
+        body = body.push(section("Updates", scheme));
+        let check_button = labelled("Check for updates")
+            .style(pill_button_secondary)
+            .padding([0, 14]);
+        // No `on_press` while a check is in flight: a second press would be a
+        // second request for the same answer.
+        let check_button = if self.checking_updates {
+            check_button
+        } else {
+            check_button.on_press(Message::CheckUpdates)
+        };
+        body = body.push(
+            row![
+                text(format!("MyWare Voice {}", update::VERSION))
+                    .size(tokens::TEXT_XS)
+                    .color(scheme.muted),
+                iced::widget::horizontal_space(),
+                check_button,
+            ]
+            .width(Length::Fill)
+            .align_y(iced::Alignment::Center),
+        );
+        let update_line = if self.checking_updates {
+            text("Checking\u{2026}")
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        } else if let Some(error) = &self.update_error {
+            text(error.as_str()).size(tokens::TEXT_XS).color(scheme.danger)
+        } else if let Some(status) = &self.update_status {
+            text(status.as_str())
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        } else {
+            text("Voice contacts myware.org only when you ask.")
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        };
+        body = body.push(update_line);
 
         let mut footer = row![iced::widget::horizontal_space()].width(Length::Fill);
         footer = footer.push(
@@ -1440,6 +1646,19 @@ fn segment_label(seconds: f32) -> &'static str {
         .into_iter()
         .find(|label| label.trim_end_matches(" s").parse::<f32>() == Ok(seconds))
         .unwrap_or("8 s")
+}
+
+/// One line for the "Use a token" result area.
+fn unlock_sentence(installed: &Installed) -> String {
+    let mut line = "Pro unlocked.".to_string();
+    match installed.uses_remaining {
+        Some(0) => line.push_str(" That was the last unlock on this token."),
+        Some(1) => line.push_str(" 1 unlock left on this token."),
+        Some(left) => line.push_str(&format!(" {left} unlocks left on this token.")),
+        None => {}
+    }
+    line.push_str(" No restart needed.");
+    line
 }
 
 fn load_entries(config: &Config) -> Vec<history::Entry> {

@@ -55,6 +55,18 @@ enum ModelCommand {
 enum LicenceCommand {
     /// Show the tier in force, and why it is not Pro when it is not.
     Show,
+    /// Redeem a token from the MyWare store and install the licence it returns.
+    Install {
+        /// The token from your purchase email, e.g. MYWR-XXXX-XXXX-XXXX-XXXX.
+        #[arg(long)]
+        key: Option<String>,
+        /// The email the token was bought with.
+        #[arg(long)]
+        email: Option<String>,
+        /// Install an already-obtained licence document from this file.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Print a key pair. The private half issues licences and never ships.
     #[command(hide = true)]
     Keygen,
@@ -158,7 +170,7 @@ enum Command {
         #[command(subcommand)]
         command: ModelCommand,
     },
-    /// Show or issue the licence this copy runs under.
+    /// Show, obtain or issue the licence this copy runs under.
     Licence {
         #[command(subcommand)]
         command: LicenceCommand,
@@ -367,6 +379,39 @@ fn licence_command(command: LicenceCommand) -> Result<()> {
             }
             Ok(())
         }
+        LicenceCommand::Install { key, email, file } => {
+            if let Some(file) = file {
+                if key.is_some() || email.is_some() {
+                    bail!("use either --file or --key with --email, not both");
+                }
+                let installed =
+                    myware_voice::redeem::install_file(&file).map_err(anyhow::Error::msg)?;
+                println!("Installed the licence from {}", file.display());
+                println!("file          {}", installed.path.display());
+                if let Some(subject) = installed.subject {
+                    println!("subject       {subject}");
+                }
+                println!("Voice uses it without a restart.");
+                return Ok(());
+            }
+            let key = key.context("--key is required unless --file is given")?;
+            let email = email.context("--email is required with --key")?;
+            let installed =
+                myware_voice::redeem::install(&key, &email).map_err(anyhow::Error::msg)?;
+            println!("Pro unlocked.");
+            println!("file          {}", installed.path.display());
+            if let Some(subject) = installed.subject {
+                println!("subject       {subject}");
+            }
+            match installed.uses_remaining {
+                Some(0) => println!("unlocks left  none on this token"),
+                Some(1) => println!("unlocks left  1 on this token"),
+                Some(left) => println!("unlocks left  {left} on this token"),
+                None => {}
+            }
+            println!("Voice uses it without a restart.");
+            Ok(())
+        }
         LicenceCommand::Keygen => {
             let (public, private) = licence::keygen();
             println!("public  {public}");
@@ -391,6 +436,7 @@ fn licence_command(command: LicenceCommand) -> Result<()> {
             let claims = licence::Claims {
                 subject,
                 tier,
+                app: Some(licence::APP.to_string()),
                 issued: Some(licence::now()),
                 expires,
             };

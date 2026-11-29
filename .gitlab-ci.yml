@@ -11,10 +11,14 @@
 #
 # `linux-release` builds what a sway user actually installs: both binaries, the
 # settings window, the sherpa runtime and the packaging, as one tarball. It is the
-# only job that proves `install.sh` has something to find.
+# only job that proves `install.sh` has something to find. The tarball is named
+# `voice-linux-x86_64.tar.gz` — the publish name, straight from
+# `scripts/package-linux.sh` — with a `.sha256` beside it.
 #
-# `windows-cross` cross-builds the shipped Windows executable on a Linux runner.
-# It does not repeat the host test run: `check` already ran the whole workspace.
+# `windows-cross` cross-builds the shipped Windows executable on a Linux runner
+# and packs it as `voice-windows-x64.zip` — the publish name, straight from
+# `Cargo.toml`'s version inside the stage folder — with a `.sha256` beside it. It
+# does not repeat the host test run: `check` already ran the whole workspace.
 #
 # All Windows dependencies are pure Rust or windows-sys, so mingw can link the
 # binary. What this proves: the Windows target compiles and links reproducibly,
@@ -86,29 +90,22 @@ linux-release:
   script:
     - apt-get update
     - apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev bzip2 curl ca-certificates
-    # The workspace: the tarball carries the settings window too, and the tray
-    # launches it from the daemon's own directory.
-    - cargo build --release --workspace --locked
-    - ./scripts/fetch-sherpa.sh
-    - version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-    - stage="dist/myware-voice-$version-linux-x64"
-    - mkdir -p "$stage" "$stage/systemd"
-    - cp target/release/myware-voice target/release/myware-voice-daemon target/release/myware-voice-settings target/release/myware-voice-overlay "$stage/"
-    # sherpa-onnx and onnxruntime stay together: $ORIGIN rpath.
-    - cp -R vendor/sherpa/lib "$stage/lib"
-    - cp -R packaging/hicolor "$stage/hicolor"
-    - cp packaging/myware-voice.desktop packaging/PKGBUILD "$stage/"
-    - cp packaging/systemd/myware-voice.service "$stage/systemd/"
-    # install.sh looks for the binaries beside itself, which is how the extracted
-    # folder is laid out; uninstall.sh and the docs come along for the ride.
-    - cp scripts/install.sh scripts/uninstall.sh README.md LICENSE CONTRIBUTING.md models.lock models-streaming.lock sherpa.lock "$stage/"
-    - tar -czf "dist/myware-voice-$version-linux-x64.tar.gz" -C dist "myware-voice-$version-linux-x64"
-    - tar -tzf "dist/myware-voice-$version-linux-x64.tar.gz"
+    # One script, shared with a local release build: it builds the workspace
+    # (the tarball carries the settings window too, and the tray launches it
+    # from the daemon's own directory), stages it, writes the publish name and
+    # the .sha256 sidecar. Nothing renames at publish time.
+    - ./scripts/package-linux.sh
+    - tar -tzf dist/voice-linux-x86_64.tar.gz
+    # The sidecar is checked here, where a corrupt one fails the pipeline rather
+    # than a buyer's download.
+    - (cd dist && sha256sum -c voice-linux-x86_64.tar.gz.sha256)
     # Extract it and install it, because a tarball that only lists its contents has
     # proved nothing. This would have caught a fourth binary the installer did not
-    # know about, or a launcher whose Exec= was not absolute.
+    # know about, or a launcher whose Exec= was not absolute. The folder inside
+    # keeps the version, which is what the README tells a user to extract.
     - |
-      tar -xzf "dist/myware-voice-$version-linux-x64.tar.gz" -C /tmp
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      tar -xzf dist/voice-linux-x86_64.tar.gz -C /tmp
       prefix=$(mktemp -d)
       /tmp/myware-voice-$version-linux-x64/install.sh --prefix "$prefix"
       test -x "$prefix/bin/myware-voice"
@@ -130,7 +127,8 @@ linux-release:
   artifacts:
     name: myware-voice-linux-$CI_COMMIT_SHORT_SHA
     paths:
-      - dist/*.tar.gz
+      - dist/voice-linux-x86_64.tar.gz
+      - dist/voice-linux-x86_64.tar.gz.sha256
     expire_in: 30 days
 
 windows-cross:
@@ -151,35 +149,50 @@ windows-cross:
   script:
     - apt-get update
     # The host test run links cpal, which needs ALSA headers and pkg-config on
-    # Linux; the cross build does not, because it targets WASAPI.
-    - apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 curl ca-certificates pkg-config libasound2-dev
+    # Linux; the cross build does not, because it targets WASAPI. `zip` produces
+    # the publish archive below.
+    - apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 curl zip ca-certificates pkg-config libasound2-dev
     - rustup target add x86_64-pc-windows-gnu
     # Only the daemon crate: the settings window pulls iced and wgpu, which are
     # built by scripts/build-windows.ps1 on a real Windows machine instead.
     - cargo build --release -p myware-voice --target x86_64-pc-windows-gnu
     - curl -fSL --retry 3 -o "/tmp/$SHERPA.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$SHERPA.tar.bz2"
     - tar -xjf "/tmp/$SHERPA.tar.bz2" -C /tmp
-    - mkdir -p dist
-    - cp target/x86_64-pc-windows-gnu/release/myware-voice.exe dist/
-    - cp target/x86_64-pc-windows-gnu/release/myware-voice-daemon.exe dist/
-    # Only the C API and its ONNX Runtime dependencies. The cxx API is a separate
-    # library the app never loads.
-    - cp "/tmp/$SHERPA/lib/sherpa-onnx-c-api.dll" "/tmp/$SHERPA/lib/onnxruntime.dll" "/tmp/$SHERPA/lib/onnxruntime_providers_shared.dll" dist/
-    - cp README.md LICENSE models.lock dist/
-    - cp scripts/install.ps1 scripts/uninstall.ps1 dist/
-    # Print the import table, then fail if the mingw runtime leaked in.
-    - x86_64-w64-mingw32-objdump -p dist/myware-voice.exe | grep 'DLL Name'
+    # Everything that needs the version is one shell: separate lines would not
+    # share it. The stage folder keeps the version, and that folder is what the
+    # archive carries; the publish name itself never has one.
     - |
-      if x86_64-w64-mingw32-objdump -p dist/myware-voice.exe |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      [ -n "$version" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
+      stage="dist/myware-voice-$version-win-x64"
+      package=voice-windows-x64.zip
+      mkdir -p "$stage"
+      cp target/x86_64-pc-windows-gnu/release/myware-voice.exe "$stage/"
+      cp target/x86_64-pc-windows-gnu/release/myware-voice-daemon.exe "$stage/"
+      # Only the C API and its ONNX Runtime dependencies. The cxx API is a
+      # separate library the app never loads.
+      cp "/tmp/$SHERPA/lib/sherpa-onnx-c-api.dll" "/tmp/$SHERPA/lib/onnxruntime.dll" "/tmp/$SHERPA/lib/onnxruntime_providers_shared.dll" "$stage/"
+      cp README.md LICENSE models.lock "$stage/"
+      cp scripts/install.ps1 scripts/uninstall.ps1 "$stage/"
+      # Print the import table, then fail if the mingw runtime leaked in.
+      x86_64-w64-mingw32-objdump -p "$stage/myware-voice.exe" | grep 'DLL Name'
+      if x86_64-w64-mingw32-objdump -p "$stage/myware-voice.exe" |
          grep -qiE 'DLL Name: (libgcc_s_seh-1|libwinpthread-1)\.dll'; then
         echo "unexpected mingw runtime dependency; +crt-static did not take" >&2
         exit 1
       fi
-    - ls -l dist
+      # The sidecar is written from inside dist so it names the archive by
+      # basename: hash, two spaces, basename. Nothing renames at publish time.
+      rm -f "dist/$package" "dist/$package.sha256"
+      (cd dist && zip -qr "$package" "myware-voice-$version-win-x64")
+      (cd dist && sha256sum "$package" > "$package.sha256")
+      (cd dist && sha256sum -c "$package.sha256")
+      ls -l dist
   artifacts:
     name: myware-voice-windows-$CI_COMMIT_SHORT_SHA
     paths:
-      - dist/
+      - dist/voice-windows-x64.zip
+      - dist/voice-windows-x64.zip.sha256
     expire_in: 30 days
 
 # Needs a Windows runner: `tags: [windows]`. It is manual because the cross-build

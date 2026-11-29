@@ -1,11 +1,12 @@
 //! Which tier this copy is entitled to.
 //!
 //! A licence is a short document with an Ed25519 signature, checked against a
-//! public key baked in at build time. Nothing is fetched and nothing phones home:
-//! the app works offline and keeps its mouth shut, and a licence server would be
-//! the first thing to break both. The price of that is a check that is honest
-//! rather than enforceable — the free tier is fully useful, and nobody is going
-//! to be nagged for having a copy they did not pay for.
+//! public key baked in at build time. Once a licence is installed nothing is
+//! fetched and nothing phones home: the app works offline and keeps its mouth
+//! shut. The one exception is the redemption that obtains the document in the
+//! first place, in [`crate::redeem`]. The price of an offline check is that it is
+//! honest rather than enforceable — the free tier is fully useful, and nobody is
+//! going to be nagged for having a copy they did not pay for.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,16 +14,53 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-/// The key licences are signed with, from `MYWARE_VOICE_LICENCE_PUBKEY` at build
-/// time.
+/// The public half of the store's licence keypair, committed so that a plain
+/// `cargo build` produces a binary that can actually grant Pro.
 ///
-/// Deliberately nothing in the repository: a default build has no key and
-/// therefore grants nothing, so a forked or rebuilt binary cannot manufacture
-/// licences. A release build sets the variable.
-pub const PUBLIC_KEY: Option<&str> = option_env!("MYWARE_VOICE_LICENCE_PUBKEY");
+/// A public key is not a secret: it ships inside every binary by design, and
+/// that is what makes offline verification possible. It is the key that checks
+/// the signed documents described in `myware-store`'s `docs/licensing.md`. The
+/// private half never appears here — it lives only in the store's
+/// `LICENCE_PRIVATE_KEY` secret and mints the documents.
+///
+/// Rotating this key means shipping a *new* public key in a new build of both
+/// apps and revoking the old one in the store. Documents already issued keep
+/// verifying offline against the key that signed them and cannot be recalled,
+/// which is the one property that makes this different from ordinary config.
+pub const LICENCE_PUBKEY_DEFAULT: &str =
+    "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6";
+
+/// The key licences are checked against, compiled in at build time.
+///
+/// `MYWARE_VOICE_LICENCE_PUBKEY` overrides the committed default, for a build
+/// against a rotated key or a key of one's own. With neither set the committed
+/// default is used, so the failure mode is a build that verifies real licences
+/// rather than one that fails closed for every document.
+///
+/// It stays an `Option` because [`verify`] takes one and the tests sign with a
+/// key of their own. `Option::or` is not const-stable, so the fallback is
+/// spelled as a `match`, which is the same value.
+pub const PUBLIC_KEY: Option<&str> = match option_env!("MYWARE_VOICE_LICENCE_PUBKEY") {
+    Some(key) => Some(key),
+    None => Some(LICENCE_PUBKEY_DEFAULT),
+};
 
 /// The line between the signed document and its signature.
 const SEAM: &str = "---";
+
+/// The app id this token entitles. The store issues one document per app, and
+/// a document for another product must not unlock this one.
+pub const APP: &str = "voice";
+
+/// The start of the sentence [`verify`] returns for a document issued to another
+/// app. Kept as one string so a caller can recognise the failure without
+/// restating the wording.
+const WRONG_APP_PREFIX: &str = "That token was issued for ";
+
+/// Whether `problem` is the other-app sentence from [`verify`].
+pub fn is_app_mismatch(problem: &str) -> bool {
+    problem.starts_with(WRONG_APP_PREFIX)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -52,6 +90,10 @@ impl core::fmt::Display for Tier {
 }
 
 /// The signed half of a licence file.
+///
+/// Unknown keys are ignored rather than refused. A field added by a future store
+/// must not invalidate a perpetual token, and the one field that changes what a
+/// document means here — `app` — is checked explicitly in [`verify`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
     /// Who it was issued to. Printed, never checked.
@@ -60,7 +102,12 @@ pub struct Claims {
     /// Unix seconds, for a human reading the file.
     #[serde(default)]
     pub issued: Option<u64>,
-    /// Unix seconds. Absent means no expiry, which is what a perpetual licence is.
+    /// The app the document was issued for. Absent in documents written before
+    /// this field existed, which are accepted: the only issuer before then was
+    /// Voice itself. Present and not [`APP`] is another product's token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// Unix seconds. Absent means no expiry, which is what a perpetual token is.
     #[serde(default)]
     pub expires: Option<u64>,
 }
@@ -132,8 +179,7 @@ pub fn load() -> Entitlement {
 /// Check a licence document against a public key.
 ///
 /// The key is an argument rather than the constant so the tests can sign with a
-/// key of their own; production passes [`PUBLIC_KEY`], which is `None` unless the
-/// build set it.
+/// key of their own; production passes [`PUBLIC_KEY`].
 pub fn verify(text: &str, key: Option<&str>, now: u64) -> Result<Claims, String> {
     let (payload, signature) = split(text)?;
     let Some(key) = key else {
@@ -149,6 +195,17 @@ pub fn verify(text: &str, key: Option<&str>, now: u64) -> Result<Claims, String>
 
     let claims: Claims =
         toml::from_str(payload).map_err(|error| format!("the licence does not parse: {error}"))?;
+    if let Some(app) = claims.app.as_deref() {
+        if app.trim() != APP {
+            let issued_for = match app.trim() {
+                "scribe" => "Scribe",
+                other => other,
+            };
+            return Err(format!(
+                "{WRONG_APP_PREFIX}{issued_for}, not for Voice."
+            ));
+        }
+    }
     if let Some(expires) = claims.expires {
         if now >= expires {
             return Err(format!(
@@ -160,7 +217,7 @@ pub fn verify(text: &str, key: Option<&str>, now: u64) -> Result<Claims, String>
     Ok(claims)
 }
 
-/// Sign a licence. Used by `myware-voice licence sign`, which is how licences are
+/// Sign a licence. Used by `myware-voice licence sign`, which is how tokens are
 /// issued; the key stays on the machine that issues them.
 pub fn sign(claims: &Claims, key: &SigningKey) -> String {
     let payload = toml::to_string(claims).expect("a licence payload always serialises");
@@ -245,9 +302,24 @@ mod tests {
         Claims {
             subject: "someone@example.com".to_string(),
             tier: Tier::Pro,
+            app: Some(APP.to_string()),
             issued: Some(1_700_000_000),
             expires,
         }
+    }
+
+    fn claims_for(app: Option<&str>, expires: Option<u64>) -> Claims {
+        Claims {
+            app: app.map(str::to_string),
+            ..claims(expires)
+        }
+    }
+
+    /// Sign a payload the `Claims` struct cannot express, so a document carrying
+    /// a field from a future store can be tested.
+    fn sign_payload(payload: &str, key: &SigningKey) -> String {
+        let signature = key.sign(payload.as_bytes());
+        format!("{payload}{SEAM}\n{}\n", hex::encode(signature.to_bytes()))
     }
 
     #[test]
@@ -282,11 +354,82 @@ mod tests {
     }
 
     #[test]
+    fn a_licence_for_another_app_is_refused() {
+        let key = signing_key();
+        let text = sign(&claims_for(Some("scribe"), None), &key);
+        let error = verify(&text, public_key(&key).as_deref(), 1_800_000_000)
+            .expect_err("a licence issued for scribe unlocked voice");
+        assert_eq!(error, "That token was issued for Scribe, not for Voice.");
+        // `redeem` uses this to pass the sentence through instead of calling it
+        // a failed verification.
+        assert!(is_app_mismatch(&error));
+    }
+
+    #[test]
+    fn a_licence_for_voice_is_accepted() {
+        let key = signing_key();
+        let text = sign(&claims_for(Some(APP), None), &key);
+        let verified = verify(&text, public_key(&key).as_deref(), 1_800_000_000).expect("verify");
+        assert_eq!(verified.app.as_deref(), Some(APP));
+        assert_eq!(verified.tier, Tier::Pro);
+    }
+
+    #[test]
+    fn a_licence_without_an_app_still_verifies() {
+        let key = signing_key();
+        let text = sign(&claims_for(None, None), &key);
+        let verified = verify(&text, public_key(&key).as_deref(), 1_800_000_000)
+            .expect("an app-less licence was refused");
+        assert_eq!(verified.app, None);
+    }
+
+    #[test]
+    fn the_shape_the_store_emits_verifies() {
+        let key = signing_key();
+        // Exactly `buildEntitlementPayload` in the store: app after issued, and
+        // no `expires`, which is the perpetual document terms.astro promises.
+        let payload =
+            "subject = \"you@example.com\"\ntier = \"pro\"\nissued = 1794947741\napp = \"voice\"\n";
+        let text = sign_payload(payload, &key);
+        let claims = verify(&text, public_key(&key).as_deref(), 1_800_000_000)
+            .expect("the store's document shape did not verify");
+        assert_eq!(claims.subject, "you@example.com");
+        assert_eq!(claims.app.as_deref(), Some(APP));
+        assert_eq!(claims.expires, None);
+    }
+
+    #[test]
+    fn a_field_from_a_future_store_does_not_invalidate_a_licence() {
+        let key = signing_key();
+        let payload = "subject = \"someone@example.com\"\ntier = \"pro\"\nissued = 1700000000\nfuture = \"value\"\n";
+        let text = sign_payload(payload, &key);
+        assert!(
+            verify(&text, public_key(&key).as_deref(), 1_800_000_000).is_ok(),
+            "an unknown field broke forward compatibility"
+        );
+    }
+
+    #[test]
     fn a_build_without_a_key_grants_nothing() {
         let key = signing_key();
         let text = sign(&claims(None), &key);
         let error = verify(&text, None, 1_800_000_000).expect_err("a keyless build verified");
         assert!(error.contains("no licence key"), "{error}");
+    }
+
+    #[test]
+    fn a_plain_build_carries_a_licence_key() {
+        // The point of the committed default: with no MYWARE_VOICE_LICENCE_PUBKEY
+        // in the environment the build still has a key, so a real licence can be
+        // verified instead of every document failing closed.
+        let key = PUBLIC_KEY.expect("a plain build has no licence key, so Pro cannot be granted");
+        assert_eq!(key.len(), 64, "the built-in key is not 64 hex characters");
+        let bytes = key_bytes(key).expect("the built-in key is not 64 hex characters");
+        VerifyingKey::from_bytes(&bytes).expect("the built-in key is not an Ed25519 point");
+        // And the fallback is the committed constant, not something else.
+        if option_env!("MYWARE_VOICE_LICENCE_PUBKEY").is_none() {
+            assert_eq!(PUBLIC_KEY, Some(LICENCE_PUBKEY_DEFAULT));
+        }
     }
 
     #[test]

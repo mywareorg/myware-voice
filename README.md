@@ -87,11 +87,16 @@ Environment overrides: `MYWARE_VOICE_SHERPA_DIR`, `MYWARE_VOICE_MODEL_DIR`.
 The release tarball needs no root and no build tools:
 
 ```bash
-tar -xzf myware-voice-0.2.0-linux-x64.tar.gz
+sha256sum -c voice-linux-x86_64.tar.gz.sha256
+tar -xzf voice-linux-x86_64.tar.gz
 cd myware-voice-0.2.0-linux-x64
 ./install.sh
 myware-voice model download        # 640 MB, resumable, checksummed
 ```
+
+The download name carries no version, because each release replaces the same
+object; the version is the directory inside. `./scripts/package-linux.sh` builds
+and writes both files, the same way CI does, so nothing is renamed by hand.
 
 `install.sh` puts the four binaries and the sherpa runtime in
 `~/.local/libexec/myware-voice`, with symlinks in `~/.local/bin`, the hicolor icons
@@ -576,12 +581,15 @@ that unlocks the extras — today that is the word-by-word zipformer
 (`stream_online`), which is otherwise a 73 MB download for a worse transcript.
 
 The licence is a short document with an Ed25519 signature, checked offline against
-a public key compiled into the binary. Nothing is fetched and nothing phones home:
+a public key compiled into the binary. Once it is installed nothing is fetched and
+nothing phones home; the only network call is the one-time redemption that obtains
+it:
 
 ```
 subject = "someone@example.com"
 tier = "pro"
 issued = 1794692085
+app = "voice"
 ---
 <128 hex characters>
 ```
@@ -591,12 +599,24 @@ verifying rather than quietly granting itself Pro. `expires` is optional; withou
 it the licence is perpetual, and an expired one drops to the free tier with a
 sentence in `status` and `doctor` rather than refusing to run.
 
-A source build has no public key and therefore verifies nothing — that is
-deliberate, so a rebuilt or forked binary cannot manufacture licences. A release
-build names one:
+The public half of the store's keypair is committed in `src/licence.rs`, so a
+plain `cargo build` verifies real licences. It is public by design: the private
+half never ships, and only it can mint a document, so a rebuilt or forked binary
+can check licences but not manufacture them. `MYWARE_VOICE_LICENCE_PUBKEY`
+overrides the committed key for a build against a rotated one, and the release
+scripts print which key they baked:
 
 ```bash
 MYWARE_VOICE_LICENCE_PUBKEY=<64 hex characters> cargo build --release
+```
+
+Buying a token at <https://myware.org> unlocks Pro with it. The token names the
+email it was bought with, and the store returns the signed document:
+
+```bash
+myware-voice licence install --key MYWR-XXXX-XXXX-XXXX-XXXX --email someone@example.com
+myware-voice licence install --file ./licence    # an already-obtained document
+myware-voice licence show                       # what is in force here, and why not
 ```
 
 Issuing is `licence keygen`, then `licence sign`, both hidden from `--help`
@@ -605,12 +625,14 @@ because they are not things a user does:
 ```bash
 myware-voice licence keygen > keys.txt        # keep the private line off this machine
 myware-voice licence sign --subject someone@example.com --key private.key > licence
-myware-voice licence show                    # what is in force here, and why not
 ```
 
 `MYWARE_VOICE_LICENCE` names the file for a test; the installed one is
-`$XDG_DATA_HOME/myware-voice/licence`. The daemon reads it at startup, so a
-licence dropped in while it runs applies after a restart.
+`$XDG_DATA_HOME/myware-voice/licence`. The daemon watches its stamp and reloads
+it, so a licence installed while the daemon runs applies without a restart.
+
+`MYWARE_STORE_URL` is a build-time override for a mirror or a test; a release
+build uses `https://myware.org`.
 
 ## Windows
 

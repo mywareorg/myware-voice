@@ -4,16 +4,29 @@
 # One command: finds the MSVC toolchain (entering the Visual Studio developer
 # environment when link.exe is not already on PATH), fetches the native runtime if
 # it is missing, runs the tests, builds both executables, and stages exactly the
-# files a user needs into dist\myware-voice-<version>-win-x64, zipped.
+# files a user needs into dist\myware-voice-<version>-win-x64.
+#
+# The zip is written under its publish name, `voice-windows-x64.zip`, with no
+# version in it: every release replaces the same object on the download page. The
+# version still appears inside the archive, in the folder a user extracts, and a
+# `.sha256` sidecar in `sha256sum` format is written beside it.
 #
 # The speech model is NOT bundled by default - it is 640 MB and downloaded once by
 # the user. Pass -WithModel to fetch it into the checkout for offline testing.
+#
+# The licence public key is compiled in from src\licence.rs, with
+# MYWARE_VOICE_LICENCE_PUBKEY as an override. The build prints which one it baked
+# and checks the exe carries it; only the public half exists here to print.
 #
 # Usage:
 #   .\scripts\build-windows.ps1
 #   .\scripts\build-windows.ps1 -SkipTests
 #   .\scripts\build-windows.ps1 -Dev -NoZip
 #   .\scripts\build-windows.ps1 -WithModel
+#
+# Output:
+#   dist\voice-windows-x64.zip
+#   dist\voice-windows-x64.zip.sha256
 [CmdletBinding()]
 param(
     [switch]$Dev,
@@ -23,6 +36,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# The publish name, exactly. The store's publish script accepts only this name,
+# so changing this line changes what the download page must link to; it is
+# deliberately the only place the name is spelled. The version is not in it.
+$package = 'voice-windows-x64'
 
 # --- Visual Studio environment ------------------------------------------------
 #
@@ -175,6 +193,37 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'fetch-model.ps1 failed' }
     }
 
+    # --- licence key -------------------------------------------------------
+    #
+    # The public half of the store's keypair is committed in src\licence.rs and
+    # baked in unless MYWARE_VOICE_LICENCE_PUBKEY overrides it. A release build
+    # says which one it used: the key ends up inside the exe, and two downloads
+    # cannot be told apart by looking at them. Only the public half is printed.
+    $licenceLine = Select-String -Path (Join-Path $root 'src\licence.rs') `
+        -Pattern '^pub const LICENCE_PUBKEY_DEFAULT' -Context 0, 3 |
+        Select-Object -First 1
+    $licenceMatch = if ($licenceLine) {
+        $licenceText = (@($licenceLine.Line) + @($licenceLine.Context.PostContext)) -join ' '
+        [regex]::Match($licenceText, '[0-9a-f]{64}')
+    }
+    if (-not $licenceMatch -or -not $licenceMatch.Success) {
+        throw 'cannot read LICENCE_PUBKEY_DEFAULT from src\licence.rs'
+    }
+    $licenceCommitted = $licenceMatch.Value
+    $licenceOverride = [Environment]::GetEnvironmentVariable('MYWARE_VOICE_LICENCE_PUBKEY', 'Process')
+    if ($null -ne $licenceOverride) {
+        if (-not $licenceOverride) {
+            throw 'MYWARE_VOICE_LICENCE_PUBKEY is set but empty, and a build with an empty key verifies nothing. Unset it to use the committed default.'
+        }
+        $licenceKey = $licenceOverride
+        $licencePrefix = $licenceKey.Substring(0, [Math]::Min(8, $licenceKey.Length))
+        Write-Host "baking MYWARE_VOICE_LICENCE_PUBKEY from the environment ($($licencePrefix)...)"
+    } else {
+        $licenceKey = $licenceCommitted
+        $licencePrefix = $licenceCommitted.Substring(0, 8)
+        Write-Host "baking the committed default licence public key ($($licencePrefix)...); MYWARE_VOICE_LICENCE_PUBKEY is not set"
+    }
+
     # --- build -------------------------------------------------------------
     $cargoProfile = if ($Dev) { 'dev' } else { 'release' }
     $outDir = if ($Dev) { 'debug' } else { 'release' }
@@ -192,6 +241,15 @@ try {
         & cargo build --workspace --release
     }
     if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+
+    # The key is a string constant, so it is literally in the exe. Checked rather
+    # than assumed: a build that silently dropped it is the bug this replaces,
+    # and it is invisible from the outside.
+    $builtExe = Join-Path $root "target\$outDir\myware-voice.exe"
+    $builtText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($builtExe))
+    if (-not $builtText.Contains($licenceKey)) {
+        throw "the built myware-voice.exe does not contain licence key $($licencePrefix)..., so the build did not bake it"
+    }
 
     # --- stage -------------------------------------------------------------
     $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
@@ -221,10 +279,17 @@ try {
     }
 
     if (-not $NoZip) {
-        $zip = "$stage.zip"
+        $zip = Join-Path $root "dist\$package.zip"
         if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+        # The archive holds the stage folder, so the version travels inside it.
         Compress-Archive -Path $stage -DestinationPath $zip
+        # Written from inside dist so the sidecar names the archive by basename,
+        # which is what `sha256sum -c` expects after both files are downloaded
+        # into one folder: hash, two spaces, basename.
+        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Path "$zip.sha256" -Encoding ASCII
         Write-Host "zip: $zip"
+        Write-Host "sha256: $zip.sha256"
     }
 
     Write-Host "staged: $stage"

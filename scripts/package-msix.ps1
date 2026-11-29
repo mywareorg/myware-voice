@@ -83,7 +83,7 @@ Write-Step "packing and signing"
 & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir `
     -PfxPath $PfxPath -Password $Password
 
-$msix = Join-Path $OutDir "$name.msix"
+$msix = Join-Path $OutDir "voice-windows-x64.msix"
 if ($Install) {
     Write-Step "installing $msix"
     Add-AppxPackage -Path $msix

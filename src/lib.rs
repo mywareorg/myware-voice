@@ -22,6 +22,7 @@ pub mod ollama;
 pub mod overlay;
 #[cfg(target_os = "linux")]
 pub mod popup;
+pub mod redeem;
 pub mod sherpa;
 pub mod suggest;
 pub mod text;
@@ -29,3 +30,4 @@ pub mod tone;
 pub mod transport;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod tray;
+pub mod update;

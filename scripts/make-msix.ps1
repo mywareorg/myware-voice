@@ -20,7 +20,12 @@
   Where the .msix, its .sha256 and the .pfx are written.
 
 .PARAMETER Name
-  Package base name, without the extension.
+  Base name for the intermediate layout directory under OutDir.
+
+.PARAMETER PackageName
+  Publish name of the package, without the extension. Fixed at
+  `voice-windows-x64`: the version is rendered into the manifest, never into
+  the filename, and the store accepts only this name.
 
 .PARAMETER Version
   Version to render into the manifest. Three parts are padded to four.
@@ -38,6 +43,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Name,
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$OutDir = "dist",
+    [string]$PackageName = "voice-windows-x64",
     [string]$IdentityPath = "packaging\identity.json",
     [string]$PfxPath = "dist\myware-voice-test.pfx",
     [string]$Password = "myware-voice-test",
@@ -69,6 +75,37 @@ $makepri = Resolve-SdkTool "makepri.exe"
 if (-not $makeappx) { throw "makeappx.exe not found. Install the Windows 10/11 SDK." }
 if (-not $makepri) { throw "makepri.exe not found. Install the Windows 10/11 SDK." }
 if (-not (Test-Path -LiteralPath $Stage)) { throw "Stage directory not found: $Stage" }
+
+# --- licence key ------------------------------------------------------------
+#
+# This script does not build, so the key it reports is the one already inside the
+# executable it is about to pack. That is the only honest source: an MSIX whose
+# exe carries a stale key installs fine and then refuses every real licence.
+# Only the public half is in the binary and only the public half is printed.
+$licenceLine = Select-String -Path (Join-Path $root 'src\licence.rs') `
+    -Pattern '^pub const LICENCE_PUBKEY_DEFAULT' -Context 0, 3 |
+    Select-Object -First 1
+$licenceMatch = if ($licenceLine) {
+    $licenceText = (@($licenceLine.Line) + @($licenceLine.Context.PostContext)) -join ' '
+    [regex]::Match($licenceText, '[0-9a-f]{64}')
+}
+if (-not $licenceMatch -or -not $licenceMatch.Success) {
+    throw 'cannot read LICENCE_PUBKEY_DEFAULT from src\licence.rs'
+}
+$licenceCommitted = $licenceMatch.Value
+$licenceOverride = [Environment]::GetEnvironmentVariable('MYWARE_VOICE_LICENCE_PUBKEY', 'Process')
+$stageExe = Join-Path $Stage 'myware-voice.exe'
+if (-not (Test-Path -LiteralPath $stageExe)) { throw "myware-voice.exe is missing from $Stage" }
+$stageExeText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($stageExe))
+if ($licenceOverride -and $stageExeText.Contains($licenceOverride)) {
+    $licencePrefix = $licenceOverride.Substring(0, [Math]::Min(8, $licenceOverride.Length))
+    Write-Host ("licence key: {0}... (MYWARE_VOICE_LICENCE_PUBKEY override, found in myware-voice.exe)" -f $licencePrefix)
+} elseif ($stageExeText.Contains($licenceCommitted)) {
+    $licencePrefix = $licenceCommitted.Substring(0, 8)
+    Write-Host ("licence key: {0}... (committed default, found in myware-voice.exe)" -f $licencePrefix)
+} else {
+    Write-Warn 'myware-voice.exe does not contain the committed licence key: it was built with an override that is no longer in this environment, or before the default was committed. Rebuild with build-windows.ps1, which prints the key it bakes.'
+}
 
 $identity = Get-Content -Path $IdentityPath -Raw | ConvertFrom-Json
 foreach ($key in @("packageName", "publisher", "publisherDisplayName", "displayName", "description", "applicationId", "backgroundColor")) {
@@ -135,7 +172,7 @@ if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed with $LASTEXITCODE
 & $makepri new /pr $layout /cf $priConfig /of (Join-Path $layout "resources.pri") /mn $identity.packageName /o | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "makepri new failed with $LASTEXITCODE" }
 
-$msix = Join-Path $OutDir "$Name.msix"
+$msix = Join-Path $OutDir "$PackageName.msix"
 if (Test-Path -LiteralPath $msix) { Remove-Item -LiteralPath $msix -Force }
 Write-Step "packing $msix"
 & $makeappx pack /d $layout /p $msix /o | Out-Host
@@ -164,7 +201,7 @@ if (-not $NoCertificate -and (Test-Path -LiteralPath $PfxPath)) {
     & $signtool verify /pa $msix | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "signtool verify failed with $LASTEXITCODE" }
 } elseif (-not $NoCertificate) {
-    Write-Warn "no certificate at $PfxPath: the package is unsigned and will not install"
+    Write-Warn "no certificate at ${PfxPath}: the package is unsigned and will not install"
 }
 
 $hash = (Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash.ToLowerInvariant()

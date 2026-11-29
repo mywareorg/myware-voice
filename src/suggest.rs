@@ -221,8 +221,9 @@ pub fn parse(raw: &str) -> Result<Vec<Proposal>> {
             continue;
         }
         // A rule that changes nothing is noise, and `from == to` would still
-        // cost a pass over every transcript at paste time.
-        if say.eq_ignore_ascii_case(&becomes) {
+        // cost a pass over every transcript at paste time. Compared exactly:
+        // "zed" -> "Zed" changes the output and must survive.
+        if say == becomes {
             continue;
         }
         if proposals

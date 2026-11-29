@@ -201,7 +201,7 @@ fn punctuation(text: &str, rules: &[crate::config::SpokenRule]) -> String {
     phrases.sort_by_key(|(say, _)| std::cmp::Reverse(say.len()));
     let mut out = text.to_string();
     for (say, becomes) in phrases {
-        out = substitute(&out, say, becomes, true);
+        out = substitute(&out, say, becomes, attaches_left(becomes), attaches_right(becomes));
     }
     tidy(&out)
 }
@@ -210,7 +210,13 @@ fn formatting(text: &str, rules: &[crate::config::SpokenRule]) -> String {
     let mut out = text.to_string();
     for rule in rules {
         for say in alternatives(&rule.say) {
-            out = substitute(&out, say, &rule.becomes, true);
+            out = substitute(
+                &out,
+                say,
+                &rule.becomes,
+                attaches_left(&rule.becomes),
+                attaches_right(&rule.becomes),
+            );
         }
     }
     tighten(&out, &['@'])
@@ -220,7 +226,7 @@ fn replace(text: &str, config: &Config) -> String {
     let mut out = text.to_string();
     for rule in &config.replacements {
         for from in alternatives(&rule.from) {
-            out = substitute(&out, from, &rule.to, false);
+            out = substitute(&out, from, &rule.to, false, false);
         }
     }
     out
@@ -267,9 +273,18 @@ fn normalise(text: &str) -> String {
 
 /// Replace whole-word `needle` with `replacement`, case-insensitively.
 ///
-/// `eat_space` swallows the single space on either side, so "hello comma world"
-/// becomes "hello, world" rather than "hello , world".
-fn substitute(text: &str, needle: &str, replacement: &str, eat_space: bool) -> String {
+/// `eat_left` and `eat_right` swallow the single space on that side, so
+/// "hello comma world" becomes "hello, world" rather than "hello , world". Which
+/// sides are eaten is the caller's, because it depends on the replacement:
+/// `", "` closes up to the previous word on both sides, while `"a, b"` is
+/// content and keeps the spaces around it.
+fn substitute(
+    text: &str,
+    needle: &str,
+    replacement: &str,
+    eat_left: bool,
+    eat_right: bool,
+) -> String {
     let lower = text.to_lowercase();
     // `to_lowercase` can change byte length for a few scripts; the offsets below
     // are byte offsets, so bail out rather than slice a boundary wrongly.
@@ -294,13 +309,11 @@ fn substitute(text: &str, needle: &str, replacement: &str, eat_space: bool) -> S
         }
         let mut start = index;
         let mut end = index + needle.len();
-        if eat_space {
-            if start > 0 && haystack[start - 1] == b' ' {
-                start -= 1;
-            }
-            if haystack.get(end).copied() == Some(b' ') {
-                end += 1;
-            }
+        if eat_left && start > 0 && haystack[start - 1] == b' ' {
+            start -= 1;
+        }
+        if eat_right && haystack.get(end).copied() == Some(b' ') {
+            end += 1;
         }
         out.push_str(&text[copied..start]);
         out.push_str(replacement);
@@ -312,11 +325,27 @@ fn substitute(text: &str, needle: &str, replacement: &str, eat_space: bool) -> S
 }
 
 fn remove_word(text: &str, word: &str) -> String {
-    substitute(text, word, "", true)
+    substitute(text, word, "", true, true)
 }
 
 fn word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'\'' || byte == b'-' || byte >= 0x80
+}
+
+/// Whether a rule's output closes up to the word on that side. `", "`, `"."`
+/// and `"@"` attach; `"a, b"` is content and keeps the spaces beside it.
+fn attaches_left(output: &str) -> bool {
+    output.starts_with(|character: char| !character.is_alphanumeric()
+        && character != '\''
+        && character != '-'
+        && !character.is_whitespace())
+}
+
+fn attaches_right(output: &str) -> bool {
+    output.ends_with(|character: char| !character.is_alphanumeric()
+        && character != '\''
+        && character != '-'
+        && !character.is_whitespace())
 }
 
 /// Drop an immediately repeated run of one to three words: "the the", "I think I
