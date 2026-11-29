@@ -3,9 +3,11 @@
 Push-to-talk dictation. Press the keybind, speak, press it again: the transcript
 goes to the clipboard and is pasted into the window you were typing in.
 
-Local-only. The audio never leaves the machine; there are no accounts, no
-telemetry, and no call leaves the machine after the model is installed. The
-optional Ollama client talks to loopback only.
+Local-only. The audio never leaves the machine; there are no accounts and no
+telemetry. Three things reach the network, each one-time or on your explicit
+ask: the model download, the one-time Pro redemption, and the update check that
+runs only when you press its button. The optional Ollama client talks to
+loopback only.
 
 **Status:** works end to end on sway/Wayland, including streaming dictation
 (`myware-voice stream`). The Windows build compiles and is type-checked but has
@@ -582,8 +584,8 @@ that unlocks the extras — today that is the word-by-word zipformer
 
 The licence is a short document with an Ed25519 signature, checked offline against
 a public key compiled into the binary. Once it is installed nothing is fetched and
-nothing phones home; the only network call is the one-time redemption that obtains
-it:
+nothing phones home; the one network call is the one-time redemption that obtains
+it (the update check below is the other, and only on your button press):
 
 ```
 subject = "someone@example.com"
@@ -633,6 +635,11 @@ it, so a licence installed while the daemon runs applies without a restart.
 
 `MYWARE_STORE_URL` is a build-time override for a mirror or a test; a release
 build uses `https://myware.org`.
+
+The settings window's **Check for updates** asks myware.org for the current
+version once, when the button is pressed, and opens <https://myware.org/download>
+in your browser if a newer build is out. Nothing is checked on a schedule, and
+the app never downloads or installs anything itself.
 
 ## Windows
 
