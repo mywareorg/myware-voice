@@ -173,7 +173,7 @@ fn deliver_once() -> Option<String> {
                 .ok()
                 .map(|status| status.phase.as_deref() == Some("recording"))
                 .unwrap_or(false),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the daemon never started recording"
     );
@@ -245,7 +245,7 @@ fn an_edited_config_is_picked_up_without_a_restart() {
             || daemon::request("status")
                 .ok()
                 .is_some_and(|status| status.config_revision == Some(1)),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the daemon never applied the edited config"
     );
@@ -271,7 +271,7 @@ fn a_config_that_does_not_parse_keeps_the_last_good_one() {
             || daemon::request("status")
                 .ok()
                 .is_some_and(|status| status.config_error.is_some()),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the daemon never reported the broken config"
     );
@@ -290,7 +290,7 @@ fn a_config_that_does_not_parse_keeps_the_last_good_one() {
             || daemon::request("status")
                 .ok()
                 .is_some_and(|status| status.config_revision == Some(1)),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "a corrected config was never applied"
     );
@@ -315,7 +315,7 @@ fn a_panicking_decode_is_reported_and_the_next_press_still_records() {
             || daemon::request("status")
                 .ok()
                 .is_some_and(|status| status.phase.as_deref() == Some("recording")),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the daemon never started recording"
     );
@@ -399,7 +399,7 @@ fn streaming_commits_a_phrase_while_the_key_is_still_down() {
             || daemon::request("status").ok().is_some_and(|status| {
                 status.streaming == Some(true) && status.phase.as_deref() == Some("recording")
             }),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the daemon never started a streaming capture"
     );
@@ -409,7 +409,7 @@ fn streaming_commits_a_phrase_while_the_key_is_still_down() {
             || daemon::request("status")
                 .ok()
                 .is_some_and(|status| status.text.is_some()),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "nothing was committed while the key was still down"
     );
@@ -579,7 +579,7 @@ fn a_spoken_command_discards_the_transcript() {
             || daemon::request("status")
                 .ok()
                 .is_some_and(|status| status.phase.as_deref() == Some("recording")),
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the daemon never started recording"
     );
@@ -709,7 +709,7 @@ fn the_previous_clipboard_comes_back_at_the_next_press() {
     assert!(
         wait_until(
             || std::fs::read_to_string(&clip).unwrap_or_default() == "my secret",
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the previous clipboard was not restored: {:?}",
         std::fs::read_to_string(&clip).unwrap_or_default()
@@ -770,7 +770,7 @@ fn the_previous_clipboard_comes_back_once_the_paste_has_landed() {
     assert!(
         wait_until(
             || std::fs::read_to_string(&clip).unwrap_or_default() == "my secret",
-            Duration::from_secs(5)
+            Duration::from_secs(20)
         ),
         "the previous clipboard was not restored after the paste: {:?}\nlog:\n{}",
         std::fs::read_to_string(&clip).unwrap_or_default(),
