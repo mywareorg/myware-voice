@@ -55,9 +55,7 @@ impl Model {
     /// old to report the field, which still names its proxied models `:cloud` or
     /// `-cloud`.
     pub fn is_remote(&self) -> bool {
-        self.remote_host.is_some()
-            || self.name.ends_with(":cloud")
-            || self.name.contains("-cloud")
+        self.remote_host.is_some() || self.name.ends_with(":cloud") || self.name.contains("-cloud")
     }
 
     /// Where it is served from, for a message. Unknown when only the name gave it

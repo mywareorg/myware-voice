@@ -763,7 +763,10 @@ fn doctor_ollama(
     match &chosen {
         Ok(model) => match chosen_model {
             Some(entry) if entry.is_remote() => {
-                println!("selected      {model} (cloud, served from {})", entry.host())
+                println!(
+                    "selected      {model} (cloud, served from {})",
+                    entry.host()
+                )
             }
             _ => println!("selected      {model}"),
         },

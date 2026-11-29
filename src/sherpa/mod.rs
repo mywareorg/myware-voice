@@ -645,10 +645,8 @@ mod resolution {
 
     impl Tree {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "myware-voice-sherpa-{name}-{}",
-                std::process::id()
-            ));
+            let root = std::env::temp_dir()
+                .join(format!("myware-voice-sherpa-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
             Self(root)
@@ -715,7 +713,8 @@ mod resolution {
         let expected = tree.touch(&format!("elsewhere/lib/{}", library_file()));
 
         let env = |key: &str| {
-            (key == crate::compat::env_name("SHERPA_DIR")).then(|| OsString::from(tree.0.join("elsewhere")))
+            (key == crate::compat::env_name("SHERPA_DIR"))
+                .then(|| OsString::from(tree.0.join("elsewhere")))
         };
         let found = resolve_library_in(&env, Some(&tree.0.join("app")), &tree.0.join("src"))
             .expect("resolve");
@@ -729,7 +728,10 @@ mod resolution {
             .expect_err("should not resolve");
         let text = error.to_string();
         assert!(text.contains("fetch-sherpa"), "{text}");
-        assert!(text.contains(&crate::compat::env_name("SHERPA_DIR")), "{text}");
+        assert!(
+            text.contains(&crate::compat::env_name("SHERPA_DIR")),
+            "{text}"
+        );
     }
 
     /// Diagnostic for long dictation: confirms the online stream keeps

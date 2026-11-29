@@ -73,10 +73,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!(
-            "myware-voice-{tag}-{}",
-            std::process::id()
-        ));
+        let base = std::env::temp_dir().join(format!("myware-voice-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         base

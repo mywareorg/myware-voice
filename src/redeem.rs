@@ -107,9 +107,7 @@ pub fn install(key: &str, email: &str) -> Result<Installed, String> {
     let document = reply
         .document
         .filter(|document| !document.trim().is_empty())
-        .ok_or_else(|| {
-            "That token did not unlock Pro.".to_string()
-        })?;
+        .ok_or_else(|| "That token did not unlock Pro.".to_string())?;
 
     // Before writing: a document for another app, or one this build cannot
     // check, must not replace a working licence file.
@@ -290,7 +288,9 @@ fn refusal(status: u16, body: &str) -> String {
         _ if (500..600).contains(&status) => {
             format!("The MyWare store had a problem ({status}). Try again later.")
         }
-        _ => "myware.org rejected the request. Check the token and email and try again.".to_string(),
+        _ => {
+            "myware.org rejected the request. Check the token and email and try again.".to_string()
+        }
     }
 }
 
@@ -356,10 +356,7 @@ mod tests {
     #[test]
     fn a_missing_key_or_email_is_caught_before_any_request() {
         assert_eq!(install("", "").unwrap_err(), EMPTY_KEY_AND_EMAIL);
-        assert_eq!(
-            install("", "you@example.com").unwrap_err(),
-            EMPTY_KEY
-        );
+        assert_eq!(install("", "you@example.com").unwrap_err(), EMPTY_KEY);
         assert_eq!(
             install("MYWR-0000-0000-0000-0000", "").unwrap_err(),
             EMPTY_EMAIL

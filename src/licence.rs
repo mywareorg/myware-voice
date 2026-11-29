@@ -201,9 +201,7 @@ pub fn verify(text: &str, key: Option<&str>, now: u64) -> Result<Claims, String>
                 "scribe" => "Scribe",
                 other => other,
             };
-            return Err(format!(
-                "{WRONG_APP_PREFIX}{issued_for}, not for Voice."
-            ));
+            return Err(format!("{WRONG_APP_PREFIX}{issued_for}, not for Voice."));
         }
     }
     if let Some(expires) = claims.expires {

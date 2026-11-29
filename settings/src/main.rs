@@ -6,6 +6,13 @@
 //! daemon, so a window cannot wedge a recording: the daemon watches the config and
 //! licence files and applies what it finds on its own.
 
+use iced::keyboard::{key::Named, Key, Modifiers};
+use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
+use iced::{font, Element, Font, Length, Task};
+use myware_ui::buttons::{icon_colored, labelled};
+use myware_ui::rows::{settings_divider, settings_row, switch_row};
+use myware_ui::styles::*;
+use myware_ui::tokens::{self, AppTheme, Scheme};
 use myware_voice::capture;
 use myware_voice::chord::Chord;
 use myware_voice::config::{Clipboard, Config, PasteMethod};
@@ -16,13 +23,6 @@ use myware_voice::redeem::{self, Installed};
 use myware_voice::suggest::{self, Kind, Proposal};
 use myware_voice::text as rules;
 use myware_voice::update;
-use myware_ui::buttons::{icon_colored, labelled};
-use myware_ui::rows::{settings_divider, settings_row, switch_row};
-use myware_ui::styles::*;
-use myware_ui::tokens::{self, AppTheme, Scheme};
-use iced::keyboard::{key::Named, Key, Modifiers};
-use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
-use iced::{font, Element, Font, Length, Task};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -496,7 +496,8 @@ impl Settings {
                             .any(|snippet| snippet.trigger.eq_ignore_ascii_case(&proposal.say)),
                     };
                     if exists {
-                        self.suggest_status = Some("Already a rule here — nothing added.".to_string());
+                        self.suggest_status =
+                            Some("Already a rule here — nothing added.".to_string());
                     } else {
                         match proposal.kind {
                             Kind::Replacement => {
@@ -1081,7 +1082,9 @@ impl Settings {
                 .size(tokens::TEXT_XS)
                 .color(scheme.muted)
         } else if let Some(error) = &self.update_error {
-            text(error.as_str()).size(tokens::TEXT_XS).color(scheme.danger)
+            text(error.as_str())
+                .size(tokens::TEXT_XS)
+                .color(scheme.danger)
         } else if let Some(status) = &self.update_status {
             text(status.as_str())
                 .size(tokens::TEXT_XS)
@@ -1263,9 +1266,7 @@ impl Settings {
                                         text(proposal.say.as_str())
                                             .size(tokens::TEXT_SM)
                                             .color(scheme.text),
-                                        text("\u{2192}")
-                                            .size(tokens::TEXT_SM)
-                                            .color(scheme.muted),
+                                        text("\u{2192}").size(tokens::TEXT_SM).color(scheme.muted),
                                         text(proposal.becomes.as_str())
                                             .size(tokens::TEXT_SM)
                                             .color(scheme.text),
@@ -1860,10 +1861,8 @@ mod tests {
 
     #[test]
     fn saving_keeps_what_this_window_does_not_own() {
-        let path = std::env::temp_dir().join(format!(
-            "myware-voice-settings-{}.toml",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("myware-voice-settings-{}.toml", std::process::id()));
         // A comment above a key the window never writes, and a key from a version
         // that has not been released yet: both have to survive a save.
         std::fs::write(

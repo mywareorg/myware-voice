@@ -189,7 +189,9 @@ mod tests {
                 latest: "0.3.0".to_string()
             }
             .sentence(),
-            format!("0.3.0 is available (you have {VERSION}). Download it from myware.org/download.")
+            format!(
+                "0.3.0 is available (you have {VERSION}). Download it from myware.org/download."
+            )
         );
     }
 

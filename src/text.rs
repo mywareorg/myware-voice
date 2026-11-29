@@ -86,7 +86,10 @@ fn shape_of(text: &str, rules: &[crate::config::CommandRule]) -> (String, Option
 /// separator and not a literal; the punctuation table spells the mark "comma"
 /// for that reason, and the settings window says so.
 fn alternatives(field: &str) -> impl Iterator<Item = &str> {
-    field.split(',').map(str::trim).filter(|part| !part.is_empty())
+    field
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
 }
 
 /// One bullet per sentence, split after terminal punctuation.
@@ -194,14 +197,18 @@ fn punctuation(text: &str, rules: &[crate::config::SpokenRule]) -> String {
     // ways to say the same mark.
     let mut phrases: Vec<(&str, &str)> = rules
         .iter()
-        .flat_map(|rule| {
-            alternatives(&rule.say).map(move |say| (say, rule.becomes.as_str()))
-        })
+        .flat_map(|rule| alternatives(&rule.say).map(move |say| (say, rule.becomes.as_str())))
         .collect();
     phrases.sort_by_key(|(say, _)| std::cmp::Reverse(say.len()));
     let mut out = text.to_string();
     for (say, becomes) in phrases {
-        out = substitute(&out, say, becomes, attaches_left(becomes), attaches_right(becomes));
+        out = substitute(
+            &out,
+            say,
+            becomes,
+            attaches_left(becomes),
+            attaches_right(becomes),
+        );
     }
     tidy(&out)
 }
@@ -255,9 +262,7 @@ fn snippet_for<'a>(text: &str, config: &'a Config) -> Option<&'a str> {
     config
         .snippets
         .iter()
-        .find(|snippet| {
-            alternatives(&snippet.trigger).any(|trigger| normalise(trigger) == wanted)
-        })
+        .find(|snippet| alternatives(&snippet.trigger).any(|trigger| normalise(trigger) == wanted))
         .map(|snippet| snippet.text.as_str())
 }
 
@@ -335,17 +340,21 @@ fn word_byte(byte: u8) -> bool {
 /// Whether a rule's output closes up to the word on that side. `", "`, `"."`
 /// and `"@"` attach; `"a, b"` is content and keeps the spaces beside it.
 fn attaches_left(output: &str) -> bool {
-    output.starts_with(|character: char| !character.is_alphanumeric()
-        && character != '\''
-        && character != '-'
-        && !character.is_whitespace())
+    output.starts_with(|character: char| {
+        !character.is_alphanumeric()
+            && character != '\''
+            && character != '-'
+            && !character.is_whitespace()
+    })
 }
 
 fn attaches_right(output: &str) -> bool {
-    output.ends_with(|character: char| !character.is_alphanumeric()
-        && character != '\''
-        && character != '-'
-        && !character.is_whitespace())
+    output.ends_with(|character: char| {
+        !character.is_alphanumeric()
+            && character != '\''
+            && character != '-'
+            && !character.is_whitespace()
+    })
 }
 
 /// Drop an immediately repeated run of one to three words: "the the", "I think I

@@ -363,10 +363,7 @@ fn a_missing_model_is_reported_at_startup() {
         "no-model",
         "paste = \"none\"\ntones = false\n",
         None,
-        &[(
-            "MYWARE_VOICE_MODEL_DIR",
-            model_dir.to_str().expect("utf-8"),
-        )],
+        &[("MYWARE_VOICE_MODEL_DIR", model_dir.to_str().expect("utf-8"))],
     );
 
     let reported = daemon::request("status")

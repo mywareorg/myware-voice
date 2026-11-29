@@ -282,12 +282,7 @@ pub fn choose_model(models: &[ollama::Model], preferred: &str) -> Result<String>
 /// shows so the two cannot disagree about what the model saw. An empty `model`
 /// means "the first one on disk"; [`choose_model`] refuses anything the server
 /// fetches over the network.
-pub fn suggest(
-    client: &Client,
-    model: &str,
-    days: u32,
-    config: &Config,
-) -> Result<Vec<Proposal>> {
+pub fn suggest(client: &Client, model: &str, days: u32, config: &Config) -> Result<Vec<Proposal>> {
     let models = client
         .models_detailed()
         .context("suggest: list the models the local server has")?;
@@ -378,7 +373,8 @@ mod tests {
 
     #[test]
     fn a_bare_array_is_also_a_reply() {
-        let raw = r#"[{"kind":"snippet","say":"my address","becomes":"12 Elm St","reason":"repeated"}]"#;
+        let raw =
+            r#"[{"kind":"snippet","say":"my address","becomes":"12 Elm St","reason":"repeated"}]"#;
         let proposals = parse(raw).expect("parsed");
         assert_eq!(proposals.len(), 1);
         assert_eq!(proposals[0].kind, Kind::Snippet);
@@ -431,7 +427,10 @@ mod tests {
         assert_eq!(choose_model(&models, "").expect("chosen"), "llama3.2:3b");
         // Named: honoured either way. Pointing the config at a cloud model is the
         // user's decision, and the app does not overrule a written line.
-        assert_eq!(choose_model(&models, "llama3.2:3b").expect("chosen"), "llama3.2:3b");
+        assert_eq!(
+            choose_model(&models, "llama3.2:3b").expect("chosen"),
+            "llama3.2:3b"
+        );
         assert_eq!(choose_model(&models, "big:70b").expect("chosen"), "big:70b");
         // Named but absent is an error either way.
         let error = choose_model(&models, "nope").expect_err("refused");
@@ -445,7 +444,10 @@ mod tests {
             remote_host: Some("https://ollama.com".to_string()),
         }];
         let error = choose_model(&models, "").expect_err("refused");
-        assert!(error.to_string().contains("none is on this machine"), "{error}");
+        assert!(
+            error.to_string().contains("none is on this machine"),
+            "{error}"
+        );
         // The way out is named, and it is the user's to take.
         assert!(error.to_string().contains("`ollama_model`"), "{error}");
     }
