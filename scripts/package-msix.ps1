@@ -18,6 +18,12 @@
   that machine trusts the same certificate: a sideloaded package is a
   self-signed one, not a Store one.
 
+  When the six Azure Trusted Signing variables listed in sign-azure.ps1 are in
+  the environment (the CI runner has them; a workstation usually does not),
+  step 3 packs unsigned and sign-azure.ps1 signs instead, and no self-signed
+  certificate is created. Anything short of all six falls back to what is
+  described above.
+
 .PARAMETER Install
   Install the package and start the app when packing finishes.
 
@@ -69,21 +75,50 @@ if (-not (Test-Path -LiteralPath $stage)) {
     throw "No stage at $stage. Run without -SkipBuild, or build it first."
 }
 
+$msix = Join-Path $OutDir "voice-windows-x64.msix"
+
+# Azure Trusted Signing (Artifact Signing) is opt-in through CI variables: a
+# runner either has a service principal and a signing account or it does not, and
+# the same script has to serve both. All six must be present, because a partial
+# set would sign with whatever identity the machine happened to have. A missing
+# variable is not an error: the self-signed path below is today's behaviour and
+# stays that way, with one line saying so.
+$azureVars = @(
+    "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+    "AZURE_CODESIGN_ENDPOINT", "AZURE_CODESIGN_ACCOUNT", "AZURE_CODESIGN_PROFILE"
+)
+$azureMissing = @($azureVars | Where-Object {
+        [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($_, "Process"))
+    })
+$azureSigning = (-not $NoCertificate) -and $azureMissing.Count -eq 0
+
 if ($NoCertificate) {
     Write-Step "packing without a certificate"
     & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir -NoCertificate
+} elseif ($azureSigning) {
+    Write-Step "packing unsigned, for Azure Trusted Signing"
+    # Pack first, sign after: make-msix.ps1's signer only knows local .pfx files,
+    # and leaving that script untouched is what keeps the fallback path unchanged.
+    & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir -NoCertificate
+    & (Join-Path $PSScriptRoot "sign-azure.ps1") -Files $msix -Description "myware-voice $version"
+    # make-msix.ps1 hashed the package before a signature existed, so its sidecar
+    # describes bytes nobody will ship. Left alone, every consumer of that hash
+    # gets a mismatch.
+    $hash = (Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path $msix -Leaf)" | Set-Content -Path "$msix.sha256" -Encoding ASCII
+} else {
+    Write-Host "Azure Trusted Signing not configured: the artefact carries the self-signed signature." -ForegroundColor Yellow
+
+    if (-not (Test-Path -LiteralPath $PfxPath)) {
+        Write-Step "creating the self-signed certificate"
+        & (Join-Path $PSScriptRoot "make-test-cert.ps1") -PfxPath $PfxPath -Password $Password
+    }
+
+    Write-Step "packing and signing"
+    & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir `
+        -PfxPath $PfxPath -Password $Password
 }
 
-if (-not (Test-Path -LiteralPath $PfxPath)) {
-    Write-Step "creating the self-signed certificate"
-    & (Join-Path $PSScriptRoot "make-test-cert.ps1") -PfxPath $PfxPath -Password $Password
-}
-
-Write-Step "packing and signing"
-& (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir `
-    -PfxPath $PfxPath -Password $Password
-
-$msix = Join-Path $OutDir "voice-windows-x64.msix"
 if ($Install) {
     Write-Step "installing $msix"
     Add-AppxPackage -Path $msix

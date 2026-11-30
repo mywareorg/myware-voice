@@ -123,6 +123,7 @@ linux-release:
       - dist/voice-linux-x86_64.tar.gz.sha256
     expire_in: 30 days
 
+# The zip is unsigned: signtool and the signing dlib need a Windows runner; tracked gap.
 windows-cross:
   stage: build
   image: rust:1-bookworm
@@ -191,9 +192,26 @@ windows-cross:
 # above is the only job that can run on the Linux runners this project has, and a
 # Windows job that nothing matches would otherwise sit pending in every pipeline.
 #
-# The package is signed with a self-signed certificate created on the runner, so
-# it installs only where that certificate is trusted. A releasable MSIX needs a
-# real code-signing certificate in a CI variable, which is a purchase decision.
+# The package is signed with a self-signed certificate created on the runner
+# unless Azure Trusted Signing is configured, in which case it is signed with
+# that account instead. All six of AZURE_TENANT_ID, AZURE_CLIENT_ID,
+# AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT and
+# AZURE_CODESIGN_PROFILE have to be masked CI/CD variables for the second path;
+# with any of them missing the job falls back to the self-signed certificate and
+# prints one notice. That package installs only where the certificate is trusted:
+# a releasable MSIX needs the Azure path. AZURE_CODESIGN_DLIB is optional and
+# points at Azure.CodeSigning.Dlib.dll when it is not where the Client Tools
+# install it.
+#
+# Provisioning, in the order the lead times bite:
+#   - an Azure subscription with Trusted Signing (Artifact Signing) enabled, a
+#     Code Signing Account, and a certificate profile whose organisation
+#     identity validation has completed (days to weeks);
+#   - an Entra app registration with a client secret, granted the "Artifact
+#     Signing Certificate Profile Signer" role on that account;
+#   - the Trusted Signing Client Tools on the runner:
+#     winget install -e --id Microsoft.Azure.TrustedSigningClientTools.
+# scripts/sign-azure.ps1 repeats this next to the code that consumes it.
 windows-msix:
   stage: package
   tags:
