@@ -26,7 +26,10 @@
 # does not lean on the mingw runtime DLLs. What it cannot prove: that the sherpa
 # DLLs load, that WASAPI capture works, or that SendInput reaches a window.
 #
-# Jobs run for merge requests, tags and the default branch.
+# `check` runs for merge requests, tags and the default branch. The two heavy
+# build jobs run for merge requests and tags only: `check` already validates a
+# default-branch push, and frequent pushes must not burn runner capacity on
+# full artefact builds.
 
 stages:
   - check
@@ -37,6 +40,10 @@ stages:
   - if: $CI_COMMIT_TAG
   - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+.build-rules: &build-rules
+  - if: $CI_COMMIT_TAG
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
 check:
   stage: check
@@ -67,7 +74,7 @@ linux-release:
   stage: build
   image: rust:1-bookworm
   interruptible: true
-  rules: *ci-rules
+  rules: *build-rules
   cache:
     key: cargo-registry
     paths:
@@ -120,7 +127,7 @@ windows-cross:
   stage: build
   image: rust:1-bookworm
   interruptible: true
-  rules: *ci-rules
+  rules: *build-rules
   variables:
     # Statically link the CRT, so the exe does not need libgcc_s_seh-1.dll or
     # libwinpthread-1.dll on the user's machine. Scoped to the cross target so
