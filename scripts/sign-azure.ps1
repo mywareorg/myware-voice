@@ -25,7 +25,9 @@
        nothing signs until it completes.
     3. An Entra app registration with a client secret, granted the "Artifact
        Signing Certificate Profile Signer" role on the account.
-    4. These masked CI/CD variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
+    4. These masked CI/CD variables (mark all six Protected, and protect main
+       and the v* tag pattern — protected variables inject only on protected
+       refs, so only main and tags sign): AZURE_TENANT_ID, AZURE_CLIENT_ID,
        AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT (for example
        https://eus.codesigning.azure.net/), AZURE_CODESIGN_ACCOUNT,
        AZURE_CODESIGN_PROFILE. AZURE_CODESIGN_DLIB is optional.

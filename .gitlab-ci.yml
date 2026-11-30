@@ -196,7 +196,10 @@ windows-cross:
 # unless Azure Trusted Signing is configured, in which case it is signed with
 # that account instead. All six of AZURE_TENANT_ID, AZURE_CLIENT_ID,
 # AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT and
-# AZURE_CODESIGN_PROFILE have to be masked CI/CD variables for the second path;
+# AZURE_CODESIGN_PROFILE have to be masked CI/CD variables for the second path (mark
+# them Protected, and protect main and the v* tag pattern: protected variables
+# inject only on protected refs, so merge-request builds fall back to the
+# self-signed path and only main and tags sign);
 # with any of them missing the job falls back to the self-signed certificate and
 # prints one notice. That package installs only where the certificate is trusted:
 # a releasable MSIX needs the Azure path. AZURE_CODESIGN_DLIB is optional and
