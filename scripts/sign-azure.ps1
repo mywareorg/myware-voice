@@ -31,8 +31,8 @@
        AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT (for example
        https://eus.codesigning.azure.net/), AZURE_CODESIGN_ACCOUNT,
        AZURE_CODESIGN_PROFILE. AZURE_CODESIGN_DLIB is optional.
-    5. The Trusted Signing Client Tools on the runner:
-       winget install -e --id Microsoft.Azure.TrustedSigningClientTools
+    5. The Artifact Signing Client Tools on the runner:
+       winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
 
 .PARAMETER Files
   Files to sign, then verify.
@@ -84,10 +84,18 @@ if (-not $DlibPath) {
     $DlibPath = [Environment]::GetEnvironmentVariable("AZURE_CODESIGN_DLIB", "Process")
 }
 if (-not $DlibPath) {
-    $DlibPath = "C:\Users\Public\Documents\MicrosoftTrustedSigningClientTools\Azure.CodeSigning.Dlib.dll"
+    # The Artifact Signing Client Tools install the dlib per user, under
+    # LOCALAPPDATA; the older Trusted Signing package left one shared copy in
+    # Public Documents. Probe both, so either install satisfies the runner.
+    $dlibCandidates = @(
+        (Join-Path $env:LOCALAPPDATA "Microsoft\MicrosoftArtifactSigningClientTools\Azure.CodeSigning.Dlib.dll"),
+        "C:\Users\Public\Documents\MicrosoftTrustedSigningClientTools\Azure.CodeSigning.Dlib.dll"
+    )
+    $DlibPath = @($dlibCandidates | Where-Object { Test-Path -LiteralPath $_ }) |
+        Select-Object -First 1
 }
-if (-not (Test-Path -LiteralPath $DlibPath)) {
-    throw "Azure.CodeSigning.Dlib.dll not found at $DlibPath. Install it with: winget install -e --id Microsoft.Azure.TrustedSigningClientTools, or set AZURE_CODESIGN_DLIB"
+if (-not $DlibPath -or -not (Test-Path -LiteralPath $DlibPath)) {
+    throw "Azure.CodeSigning.Dlib.dll not found at $DlibPath. Install it with: winget install -e --id Microsoft.Azure.ArtifactSigningClientTools (it lands under the installing user's LOCALAPPDATA), or set AZURE_CODESIGN_DLIB"
 }
 
 $resolved = @($Files | ForEach-Object {

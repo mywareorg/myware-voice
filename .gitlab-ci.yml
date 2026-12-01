@@ -212,8 +212,8 @@ windows-cross:
 #     identity validation has completed (days to weeks);
 #   - an Entra app registration with a client secret, granted the "Artifact
 #     Signing Certificate Profile Signer" role on that account;
-#   - the Trusted Signing Client Tools on the runner:
-#     winget install -e --id Microsoft.Azure.TrustedSigningClientTools.
+#   - the Artifact Signing Client Tools on the runner:
+#     winget install -e --id Microsoft.Azure.ArtifactSigningClientTools.
 # scripts/sign-azure.ps1 repeats this next to the code that consumes it.
 windows-msix:
   stage: package
