@@ -387,7 +387,10 @@ fn streaming_commits_a_phrase_while_the_key_is_still_down() {
         "stream",
         "paste = \"none\"\ntones = false\nhistory = false\nstream_seconds = 0.5\n",
         Some("hello from the test"),
-        &[],
+        // A named window: a commit compares the focus read at the start with the
+        // focus read at delivery, and a desktop that cannot name one refuses to
+        // deliver anything. This test is about the commit, not that guard.
+        &[("MYWARE_VOICE_FAKE_FOCUS", "foot:1")],
         // Tone, then a pause: the pause is what a commit waits for, so this lands
         // before the second press.
         &tone_then_silence(0.4, 0.4),
@@ -411,7 +414,8 @@ fn streaming_commits_a_phrase_while_the_key_is_still_down() {
                 .is_some_and(|status| status.text.is_some()),
             Duration::from_secs(20)
         ),
-        "nothing was committed while the key was still down"
+        "nothing was committed while the key was still down\nlog:\n{}",
+        _fixture.log()
     );
 
     daemon::toggle_stream().expect("stream off");

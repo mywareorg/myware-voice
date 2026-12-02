@@ -1479,9 +1479,8 @@ impl Daemon {
 /// Whether the transcript may be pasted where the focus is now.
 ///
 /// A window that changed during the decode means the user moved on, and pasting
-/// there is worse than not pasting. If focus was never readable there is nothing
-/// to compare, so the paste proceeds; if it was readable at stop but is not now,
-/// it does not.
+/// there is worse than not pasting. A window that could not be read at either end
+/// is refused too: only the same named window at both ends is pasted into.
 /// What to tell the user when the paste did not happen.
 ///
 /// Two different situations that both end in "copied, not pasted": the window
