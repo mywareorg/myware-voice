@@ -246,9 +246,16 @@ pub fn unavailable() -> Option<String> {
 }
 
 /// The focused window, from whichever compositor can say.
+///
+/// `MYWARE_VOICE_FAKE_FOCUS=none` stands in for a desktop that cannot name its
+/// window, which is the case the delivery guard refuses to paste into.
 pub fn focus() -> Option<Focus> {
     if let Some(spec) = crate::compat::var_os("FAKE_FOCUS") {
-        return Some(parse_fake(&spec.to_string_lossy()));
+        let spec = spec.to_string_lossy();
+        if spec == "none" {
+            return None;
+        }
+        return Some(parse_fake(&spec));
     }
     match session() {
         Session::Sway => sway_focus(),

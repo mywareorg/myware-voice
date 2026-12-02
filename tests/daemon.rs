@@ -435,6 +435,104 @@ fn streaming_commits_a_phrase_while_the_key_is_still_down() {
 }
 
 #[test]
+fn a_refused_stream_still_copies_the_phrase_and_keeps_its_history() {
+    let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
+
+    // The real delivery path, so the clipboard and the history are really
+    // written; the same shims as the clipboard tests stand in for the
+    // selection. A separate name: `Temp::new` clears the directory it is
+    // given, and the fixture below would wipe these shims.
+    let holder = Temp::new("refused-stream-shims");
+    let bin = holder.0.join("bin");
+    let clip = holder.0.join("clipboard");
+    std::fs::create_dir_all(&bin).expect("create the shim directory");
+    for (name, body) in [
+        ("wl-copy", "#!/bin/sh\ncat > \"$CLIP_FILE\"\n"),
+        ("wl-paste", "#!/bin/sh\ncat \"$CLIP_FILE\"\n"),
+        ("notify-send", "#!/bin/sh\nexit 0\n"),
+    ] {
+        let path = bin.join(name);
+        std::fs::write(&path, body).expect("write shim");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(&path).expect("stat").permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).expect("chmod");
+        }
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let _fixture = Fixture::start_with(
+        "refused-stream",
+        // History is off by default; this test is about what survives a refusal.
+        "paste = \"none\"\ntones = false\nhistory = true\nstream_seconds = 0.5\n",
+        Some("hello from the test"),
+        &[
+            ("PATH", &path),
+            ("CLIP_FILE", clip.to_str().expect("utf-8")),
+            // A desktop that cannot name the window: the guard refuses to
+            // paste, but the phrase must not go with it.
+            ("MYWARE_VOICE_FAKE_FOCUS", "none"),
+            // The real delivery path: the fake one skips the clipboard.
+            ("MYWARE_VOICE_FAKE_DELIVERY", "0"),
+        ],
+        &tone_then_silence(0.4, 0.4),
+    );
+
+    daemon::toggle_stream().expect("stream on");
+    assert!(
+        wait_until(
+            || daemon::request("status")
+                .ok()
+                .and_then(|status| status.last_error)
+                .is_some(),
+            Duration::from_secs(20)
+        ),
+        "the refusal never landed\nlog:\n{}",
+        _fixture.log()
+    );
+
+    // The copy happens before the guard, so the phrase can still be pasted by
+    // hand into whatever window the user moved to.
+    let after = std::fs::read_to_string(&clip).unwrap_or_default();
+    assert!(
+        after.contains("hello from the test"),
+        "the phrase never reached the clipboard: {after:?}\nlog:\n{}",
+        _fixture.log()
+    );
+
+    let status = daemon::request("status").expect("status");
+    assert_eq!(status.text.as_deref(), Some("hello from the test"));
+    let reported = status.last_error.expect("the refusal was not reported");
+    assert!(
+        reported.contains("focused window"),
+        "the reason does not name the window: {reported}"
+    );
+    assert_eq!(status.phase.as_deref(), Some("idle"));
+    assert_eq!(status.streaming, Some(false));
+
+    // The phrases a refused session already committed are not thrown away.
+    let history_path = std::path::PathBuf::from(
+        std::env::var_os("XDG_STATE_HOME").expect("the fixture set the state home"),
+    )
+    .join("myware-voice")
+    .join("history.tsv");
+    let history = std::fs::read_to_string(&history_path).unwrap_or_default();
+    assert!(
+        history.contains("hello from the test"),
+        "the refused session never reached history: {history:?}\nlog:\n{}",
+        _fixture.log()
+    );
+
+    let _ = daemon::request("quit");
+}
+
+#[test]
 fn a_licence_is_reported_and_never_blocks_dictation() {
     let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
     // The licence lives outside the fixture's own directory, because `Temp::new`

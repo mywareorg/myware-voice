@@ -460,6 +460,9 @@ impl Daemon {
     /// who is looking at the window they were typing in.
     fn fail(&mut self, reason: &str) {
         note_error(&format!("failed: {reason}"));
+        // A streaming session that died mid-way did commit phrases first; they
+        // go to history rather than nowhere.
+        self.finish_stream_history();
         self.stop_recording();
         self.set(Phase::Idle);
         if let Ok(mut status) = self.status.lock() {
@@ -1010,10 +1013,6 @@ impl Daemon {
     /// this, so the focus guard, clipboard behaviour and history are identical.
     fn deliver_stream(&mut self, text: &str, final_chunk: bool) -> Result<()> {
         let now = inject::focus();
-        if !same_focus(self.stream_focus.as_ref(), now.as_ref()) {
-            inject::notify("Streaming stopped", &focus_changed_message(now.is_some()));
-            return Err(anyhow!("focus changed; streaming stopped"));
-        }
 
         // Every chunk gets a separating space except the last one. The user
         // chose `trailing_space` for single dictations; chunk boundaries need a
@@ -1049,6 +1048,15 @@ impl Daemon {
 
         inject::copy(&payload)?;
         self.last_payload = Some(payload.clone());
+
+        // Only the same named window at both ends is pasted into, and the check
+        // comes after the copy on purpose: a refused paste still leaves the
+        // phrase on the clipboard for the user to place by hand.
+        if !same_focus(self.stream_focus.as_ref(), now.as_ref()) {
+            let reason = focus_changed_message(now.is_some());
+            inject::notify("Streaming stopped", &reason);
+            return Err(anyhow!("{reason}"));
+        }
         match inject::paste(self.config.paste, now.as_ref()) {
             Ok(crate::config::PasteMethod::None) => {
                 inject::notify("Streaming stopped", "No paste tool available");
