@@ -1785,11 +1785,16 @@ pub fn run(model_dir: PathBuf) -> Result<()> {
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
+                // stream_tick first: committing a phrase is the half of the
+                // tick the user is waiting on, and the housekeeping below it
+                // can stall — a popup pipe nobody is reading, a config read on
+                // a loaded machine. CI lost twenty seconds of ticks that way
+                // and the streaming test timed out waiting for its commit.
+                daemon.stream_tick();
                 daemon.reload_config();
                 daemon.reload_licence();
                 daemon.refresh_seconds();
                 daemon.popup_tick();
-                daemon.stream_tick();
                 daemon.unload_if_idle();
                 daemon.enforce_max_capture();
                 daemon.restore_due();
