@@ -693,8 +693,11 @@ settings window is the app's face and the daemon has no window of its own. The
 `microphone` device capability is declared: a packaged app without it is silently
 given silence rather than an error.
 
-CI has a `windows-msix` job behind `tags: [windows]`, manual, because the runners
-this project has are Linux and the cross-build is all they can do.
+CI mirrors `myware-scribe`'s pipeline (see `docs/decisions/0002-windows-release.md`):
+`windows-build` and `linux-build`, each behind its runner tag, a merge request as
+the gate and a tag as the release. `windows-build` runs `build-windows.ps1` and
+then `package-msix.ps1`, so the CI artefacts are the signed MSIX,
+`voice-windows-x64.zip`, and their `.sha256` sidecars.
 
 Or build the release folder in one command from a checkout:
 
@@ -716,8 +719,8 @@ tray balloon says so. Nothing at normal privilege can paste into it.
 The release folder needs the Visual C++ runtime beside the exes:
 `sherpa-onnx-c-api.dll` imports `vcruntime140`/`msvcp140` and `onnxruntime.dll`
 also imports `msvcp140_1`. `build-windows.ps1` stages them from the Visual Studio
-redistributable; the CI artifact does not, so on a machine without the
-redistributable installed, `doctor` will report the runtime as unloadable.
+redistributable, and CI builds through that same script, so the artefact carries
+them too and `doctor` finds a loadable runtime on a clean machine.
 
 **Status: compiles and type-checks for `x86_64-pc-windows-msvc`, has not been
 run.** What is wired:

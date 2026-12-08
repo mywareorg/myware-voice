@@ -1,100 +1,153 @@
-# Two jobs, because they prove different things.
+# The shape mirrors myware-scribe/.gitlab-ci.yml — "the one for transcribe"
+# (decision record docs/decisions/0002-windows-release.md).
 #
-# `check` compiles every workspace member on the host: formatting, lints, and the
-# settings window, which no test builds and which would otherwise rot against
-# `myware-ui`. `settings/Cargo.toml` pins that crate to a git revision, so a
-# checkout resolves the manifest on its own with no sibling clone. It also
-# type-checks the Windows target, which catches
-# `cfg(windows)` code that the GNU cross-build links but a MSVC user would hit
-# first. `check` does not link, so the missing linker on a Linux runner does not
-# matter, and `build.rs` is a no-op off Windows by design.
+# Two build jobs, one per platform. A push to the default branch does not build
+# (frequent pushes must not burn runner capacity); the merge request is the gate
+# and a tag is the release. A commit that only touches docs or artwork does not
+# trigger either job (`changes:` below); a tag always builds both. Each job
+# carries `interruptible: true`, so a superseded commit cancels instead of
+# finishing, and its own `resource_group` (one shared group would serialise the
+# two platforms against each other).
 #
-# `linux-release` builds what a sway user actually installs: both binaries, the
-# settings window, the sherpa runtime and the packaging, as one tarball. It is the
-# only job that proves `install.sh` has something to find. The tarball is named
-# `voice-linux-x86_64.tar.gz` — the publish name, straight from
-# `scripts/package-linux.sh` — with a `.sha256` beside it.
+# CI emits the artefacts with checksums: voice-linux-x86_64.tar.gz (+ .sha256),
+# voice-windows-x64.zip (+ .sha256) and the MSIX (+ .sha256). The Windows
+# binaries and the MSIX are signed with Azure Trusted Signing when the six
+# variables in windows-build are set, and carry the test/self-signed certificate
+# otherwise (scripts/sign-azure.ps1, scripts/package-msix.ps1,
+# scripts/make-test-cert.ps1). Unlike scribe's job, the MSIX is collected here:
+# scribe signs it but never lists dist/*.msix in artifacts, so the package
+# never leaves its runner. Publication to the download host is manual and
+# outside this pipeline: scripts/publish-release.mjs in the myware-store repo
+# uploads to the `myware-releases` R2 bucket served at myware.org /releases/*.
 #
-# `windows-cross` cross-builds the shipped Windows executable on a Linux runner
-# and packs it as `voice-windows-x64.zip` — the publish name, straight from
-# `Cargo.toml`'s version inside the stage folder — with a `.sha256` beside it. It
-# does not repeat the host test run: `check` already ran the whole workspace.
-#
-# All Windows dependencies are pure Rust or windows-sys, so mingw can link the
-# binary. What this proves: the Windows target compiles and links reproducibly,
-# the ABI size assertions hold on the real target, and the resulting executable
-# does not lean on the mingw runtime DLLs. What it cannot prove: that the sherpa
-# DLLs load, that WASAPI capture works, or that SendInput reaches a window.
-#
-# `check` runs for merge requests, tags and the default branch. The two heavy
-# build jobs run for merge requests and tags only: `check` already validates a
-# default-branch push, and frequent pushes must not burn runner capacity on
-# full artefact builds.
+# The old `check`, `windows-cross` and `windows-msix` jobs are gone on purpose:
+# lint and tests moved into linux-build, and the windows runner compiles the
+# shipped MSVC target for real, which supersedes both the mingw cross-build and
+# the type-check-only pass.
 
-stages:
-  - check
-  - build
-  - package
+stages: [build]
 
-.ci-rules: &ci-rules
-  - if: $CI_COMMIT_TAG
-  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-  - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+# Shared trigger paths for a binary rebuild. A commit that only touches
+# Markdown or docs does not need either build. Tags ignore this list.
+.build-changes:
+  changes: &build-changes
+    - src/**/*
+    - settings/**/*
+    - tests/**/*
+    - scripts/**/*
+    - packaging/**/*
+    - icons/**/*
+    - .cargo/**/*
+    - Cargo.toml
+    - Cargo.lock
+    - models.lock
+    - models-streaming.lock
+    - sherpa.lock
+    - build.rs
+    - .gitlab-ci.yml
 
-.build-rules: &build-rules
-  - if: $CI_COMMIT_TAG
-  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-
-check:
-  stage: check
-  image: rust:1-bookworm
-  interruptible: true
-  rules: *ci-rules
-  cache:
-    key: cargo-registry
-    paths:
-      - /usr/local/cargo/registry/
-  script:
-    - apt-get update
-    # The settings window pulls iced, which wants xkbcommon and the Wayland
-    # client libraries at build time; cpal wants ALSA on the host.
-    - apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev
-    - rustup component add rustfmt clippy
-    - rustup target add x86_64-pc-windows-msvc
-    - cargo fmt --all --check
-    # `-D warnings` is the point: without it this job reports drift nobody acts on.
-    - cargo clippy --workspace --all-targets -- -D warnings
-    # Host tests, including the settings window's. It depends on `myware-ui` by
-    # pinned rev rather than by branch, so this can only break when the rev is
-    # bumped — which is when it should.
-    - cargo test --workspace
-    - cargo check -p myware-voice --target x86_64-pc-windows-msvc
-
-linux-release:
+windows-build:
   stage: build
-  image: rust:1-bookworm
+  # Runner requirement: a Windows runner carrying the `windows` tag, with the
+  # MSVC toolchain (link.exe), PowerShell, the Rust toolchain, and the Windows
+  # SDK command-line tools (makeappx/makepri/signtool for the MSIX —
+  # scripts/windows-sdk.ps1 fetches them). scripts/fetch-sherpa.ps1 wants 7-Zip
+  # or Git for Windows' bzip2, and downloads a standalone 7-Zip itself if
+  # neither is there.
+  #
+  # Optional Azure Trusted Signing (Microsoft "Artifact Signing"): when all six
+  # variables below are masked CI/CD variables on this runner, build-windows.ps1
+  # signs the staged executables before they are zipped and package-msix.ps1
+  # signs the package, and the job fails if a sign or verify step fails. When
+  # any one of them is missing it signs nothing, fails for nothing, and the
+  # artefacts carry the same unsigned binaries a local build produces. The
+  # switch lives in scripts/sign-azure.ps1.
+  #
+  # Provisioning, once, in the order the lead times bite:
+  #   1. An Azure subscription with a Trusted Signing (Artifact Signing) account
+  #      and a certificate profile. The profile's organisation identity must
+  #      complete validation first (days to weeks), so start it early.
+  #   2. An Entra app registration with a client secret, granted the
+  #      "Artifact Signing Certificate Profile Signer" role on that account.
+  #   3. The Artifact Signing Client Tools on the runner:
+  #      winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
+  #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
+  #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT,
+  #      AZURE_CODESIGN_PROFILE. AZURE_CODESIGN_DLIB is optional and only moves
+  #      the x64 dlib off its default install path.
+  #      Mark all six Protected, and protect main and the v* tag pattern:
+  #      protected variables inject only on protected refs, so merge-request
+  #      builds sign nothing and only main and tags get a production signature.
+  tags: [windows]
   interruptible: true
-  rules: *build-rules
-  cache:
-    key: cargo-registry
-    paths:
-      - /usr/local/cargo/registry/
+  resource_group: windows-build
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *build-changes
   script:
-    - apt-get update
-    - apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev bzip2 curl ca-certificates
+    # One script, shared with a local release build: it runs the tests (unless
+    # -SkipTests), stages the Visual C++ runtime beside the exes, checks the
+    # baked licence key is in the binary, signs the staged executables when the
+    # Azure variables are set, and writes dist/myware-voice-<version>-win-x64
+    # plus voice-windows-x64.zip and its .sha256. The settings window is built
+    # too: the tray launches it from the daemon's own directory.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1
+    # Pack and sign the MSIX from the stage the line above just wrote.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/package-msix.ps1 -SkipBuild
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - dist/*.zip
+      - dist/*.sha256
+      - dist/*.msix
+
+linux-build:
+  stage: build
+  # Runner requirement: a Linux runner carrying the `linux` tag, x86_64, with
+  # bash, pkg-config and the ALSA, xkbcommon and Wayland development libraries
+  # (cpal and the settings window build against them), bzip2/curl/ca-certificates
+  # for the sherpa fetch, and a Rust toolchain with the rustfmt and clippy
+  # components (`cargo lint` is `clippy --workspace --all-targets`, per
+  # .cargo/config.toml).
+  #
+  # Baked licence key: MYWARE_VOICE_LICENCE_PUBKEY is set below to the shipping
+  # public key, the same value as LICENCE_PUBKEY_DEFAULT in src/licence.rs and
+  # scripts/package-linux.sh's fallback. It is public: it only verifies licence
+  # signatures and signs nothing. Naming it explicitly (rather than letting the
+  # build fall back) makes the build log the key it bakes, and the scripts'
+  # binary-grep checks prove that key is in the artefacts.
+  tags: [linux]
+  interruptible: true
+  resource_group: linux-build
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *build-changes
+  variables:
+    MYWARE_VOICE_LICENCE_PUBKEY: "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6"
+  script:
+    - cargo fmt --all --check
+    - cargo lint
+    - cargo test --workspace
     # One script, shared with a local release build: it builds the workspace
-    # (the tarball carries the settings window too, and the tray launches it
-    # from the daemon's own directory), stages it, writes the publish name and
-    # the .sha256 sidecar. Nothing renames at publish time.
+    # (the tarball carries the settings window and the overlay, and the tray
+    # launches the settings window from the daemon's own directory), stages it,
+    # writes the publish name and the .sha256 sidecar. Nothing renames at
+    # publish time.
     - ./scripts/package-linux.sh
     - tar -tzf dist/voice-linux-x86_64.tar.gz
     # The sidecar is checked here, where a corrupt one fails the pipeline rather
     # than a buyer's download.
     - (cd dist && sha256sum -c voice-linux-x86_64.tar.gz.sha256)
-    # Extract it and install it, because a tarball that only lists its contents has
-    # proved nothing. This would have caught a fourth binary the installer did not
-    # know about, or a launcher whose Exec= was not absolute. The folder inside
-    # keeps the version, which is what the README tells a user to extract.
+    # Extract it and install it, because a tarball that only lists its contents
+    # has proved nothing. This catches a binary the installer does not know
+    # about, or a launcher whose Exec= is not absolute. Sandboxed directories,
+    # so the runner's home is untouched and `doctor` reports the runtime it
+    # installed rather than one on the machine. The output is asserted rather
+    # than the exit code: a missing model is a normal state on a fresh machine,
+    # and doctor says so without failing.
     - |
       version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
       tar -xzf dist/voice-linux-x86_64.tar.gz -C /tmp
@@ -104,10 +157,6 @@ linux-release:
       test -x "$prefix/libexec/myware-voice/myware-voice-overlay"
       grep -q "^Exec=$prefix/libexec/myware-voice/myware-voice-settings$" \
         "$prefix/share/applications/myware-voice.desktop"
-      # Sandboxed directories, so the runner's home is untouched and `doctor` reports
-      # the runtime it installed rather than one on the image. The output is
-      # asserted rather than the exit code: a missing model is a normal state on a
-      # fresh machine, and doctor says so without failing.
       out=$(XDG_RUNTIME_DIR=$(mktemp -d) \
         XDG_STATE_HOME=$(mktemp -d) \
         XDG_DATA_HOME=$(mktemp -d) \
@@ -117,117 +166,8 @@ linux-release:
       echo "$out" | grep -q "sherpa-onnx"
       echo "$out" | grep -q "$prefix/libexec/myware-voice/lib"
   artifacts:
-    name: myware-voice-linux-$CI_COMMIT_SHORT_SHA
+    when: always
+    expire_in: 1 week
     paths:
       - dist/voice-linux-x86_64.tar.gz
       - dist/voice-linux-x86_64.tar.gz.sha256
-    expire_in: 30 days
-
-# The zip is unsigned: signtool and the signing dlib need a Windows runner; tracked gap.
-windows-cross:
-  stage: build
-  image: rust:1-bookworm
-  interruptible: true
-  rules: *build-rules
-  variables:
-    # Statically link the CRT, so the exe does not need libgcc_s_seh-1.dll or
-    # libwinpthread-1.dll on the user's machine. Scoped to the cross target so
-    # the host test run is unaffected.
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C target-feature=+crt-static"
-    SHERPA: sherpa-onnx-v1.13.8-win-x64-shared-MD-Release-no-tts-lib
-  cache:
-    key: cargo-registry
-    paths:
-      - /usr/local/cargo/registry/
-  script:
-    - apt-get update
-    # The host test run links cpal, which needs ALSA headers and pkg-config on
-    # Linux; the cross build does not, because it targets WASAPI. `zip` produces
-    # the publish archive below.
-    - apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 curl zip ca-certificates pkg-config libasound2-dev
-    - rustup target add x86_64-pc-windows-gnu
-    # Only the daemon crate: the settings window pulls iced and wgpu, which are
-    # built by scripts/build-windows.ps1 on a real Windows machine instead.
-    - cargo build --release -p myware-voice --target x86_64-pc-windows-gnu
-    - curl -fSL --retry 3 -o "/tmp/$SHERPA.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$SHERPA.tar.bz2"
-    - tar -xjf "/tmp/$SHERPA.tar.bz2" -C /tmp
-    # Everything that needs the version is one shell: separate lines would not
-    # share it. The stage folder keeps the version, and that folder is what the
-    # archive carries; the publish name itself never has one.
-    - |
-      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-      [ -n "$version" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
-      stage="dist/myware-voice-$version-win-x64"
-      package=voice-windows-x64.zip
-      mkdir -p "$stage"
-      cp target/x86_64-pc-windows-gnu/release/myware-voice.exe "$stage/"
-      cp target/x86_64-pc-windows-gnu/release/myware-voice-daemon.exe "$stage/"
-      # Only the C API and its ONNX Runtime dependencies. The cxx API is a
-      # separate library the app never loads.
-      cp "/tmp/$SHERPA/lib/sherpa-onnx-c-api.dll" "/tmp/$SHERPA/lib/onnxruntime.dll" "/tmp/$SHERPA/lib/onnxruntime_providers_shared.dll" "$stage/"
-      cp README.md LICENSE models.lock "$stage/"
-      cp scripts/install.ps1 scripts/uninstall.ps1 "$stage/"
-      # Print the import table, then fail if the mingw runtime leaked in.
-      x86_64-w64-mingw32-objdump -p "$stage/myware-voice.exe" | grep 'DLL Name'
-      if x86_64-w64-mingw32-objdump -p "$stage/myware-voice.exe" |
-         grep -qiE 'DLL Name: (libgcc_s_seh-1|libwinpthread-1)\.dll'; then
-        echo "unexpected mingw runtime dependency; +crt-static did not take" >&2
-        exit 1
-      fi
-      # The sidecar is written from inside dist so it names the archive by
-      # basename: hash, two spaces, basename. Nothing renames at publish time.
-      rm -f "dist/$package" "dist/$package.sha256"
-      (cd dist && zip -qr "$package" "myware-voice-$version-win-x64")
-      (cd dist && sha256sum "$package" > "$package.sha256")
-      (cd dist && sha256sum -c "$package.sha256")
-      ls -l dist
-  artifacts:
-    name: myware-voice-windows-$CI_COMMIT_SHORT_SHA
-    paths:
-      - dist/voice-windows-x64.zip
-      - dist/voice-windows-x64.zip.sha256
-    expire_in: 30 days
-
-# Needs a Windows runner: `tags: [windows]`. It is manual because the cross-build
-# above is the only job that can run on the Linux runners this project has, and a
-# Windows job that nothing matches would otherwise sit pending in every pipeline.
-#
-# The package is signed with a self-signed certificate created on the runner
-# unless Azure Trusted Signing is configured, in which case it is signed with
-# that account instead. All six of AZURE_TENANT_ID, AZURE_CLIENT_ID,
-# AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT and
-# AZURE_CODESIGN_PROFILE have to be masked CI/CD variables for the second path (mark
-# them Protected, and protect main and the v* tag pattern: protected variables
-# inject only on protected refs, so merge-request builds fall back to the
-# self-signed path and only main and tags sign);
-# with any of them missing the job falls back to the self-signed certificate and
-# prints one notice. That package installs only where the certificate is trusted:
-# a releasable MSIX needs the Azure path. AZURE_CODESIGN_DLIB is optional and
-# points at Azure.CodeSigning.Dlib.dll when it is not where the Client Tools
-# install it.
-#
-# Provisioning, in the order the lead times bite:
-#   - an Azure subscription with Trusted Signing (Artifact Signing) enabled, a
-#     Code Signing Account, and a certificate profile whose organisation
-#     identity validation has completed (days to weeks);
-#   - an Entra app registration with a client secret, granted the "Artifact
-#     Signing Certificate Profile Signer" role on that account;
-#   - the Artifact Signing Client Tools on the runner:
-#     winget install -e --id Microsoft.Azure.ArtifactSigningClientTools.
-# scripts/sign-azure.ps1 repeats this next to the code that consumes it.
-windows-msix:
-  stage: package
-  tags:
-    - windows
-  when: manual
-  allow_failure: true
-  interruptible: true
-  script:
-    - powershell -ExecutionPolicy Bypass -File .\scripts\package-msix.ps1
-    - Get-ChildItem dist\*.msix, dist\*.msix.sha256 | Select-Object Name, Length
-  artifacts:
-    name: myware-voice-msix-$CI_COMMIT_SHORT_SHA
-    paths:
-      - dist/*.msix
-      - dist/*.msix.sha256
-    expire_in: 30 days

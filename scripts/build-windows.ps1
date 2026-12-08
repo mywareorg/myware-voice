@@ -278,6 +278,29 @@ try {
         Write-Host 'staged the Visual C++ runtime'
     }
 
+    # Sign the staged executables before they are zipped, the way
+    # myware-scribe's build does (see docs/decisions/0002-windows-release.md).
+    # sign-azure.ps1 is all six variables or none and refuses a half-configured
+    # account, so it is only called when all six are set: then it signs and
+    # verifies and a failure fails the build. With any of them missing nothing
+    # is signed and nothing fails, and the zip carries the same unsigned
+    # binaries a local build produces. The third-party DLLs are not ours to
+    # sign.
+    $azureRequired = @(
+        'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET',
+        'AZURE_CODESIGN_ENDPOINT', 'AZURE_CODESIGN_ACCOUNT', 'AZURE_CODESIGN_PROFILE'
+    )
+    $azureMissing = @($azureRequired | Where-Object {
+            [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($_, 'Process'))
+        })
+    if ($azureMissing.Count -eq 0) {
+        $toSign = @(Get-ChildItem -LiteralPath $stage -Filter '*.exe' | ForEach-Object { $_.FullName })
+        & (Join-Path $PSScriptRoot 'sign-azure.ps1') -Files $toSign -Description "myware-voice $version"
+        Write-Host "signed $($toSign.Count) executables"
+    } else {
+        Write-Host "Azure Trusted Signing not configured ($($azureMissing -join ', ') unset); shipping the executables unsigned"
+    }
+
     if (-not $NoZip) {
         $zip = Join-Path $root "dist\$package.zip"
         if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
