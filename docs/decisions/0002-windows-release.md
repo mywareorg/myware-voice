@@ -1,0 +1,133 @@
+# 0002 — Windows release mirrors the transcribe pipeline
+
+**Date:** 2026-12-08
+**Status:** Decided
+**Affects:** `.gitlab-ci.yml`, `scripts/build-windows.ps1`, `scripts/package-msix.ps1`, `packaging/`, `README.md`
+
+## Contract — user wording, verbatim
+
+The prompt this decision answers:
+
+> I want to ship a windows build.  what must be done?
+
+Asked how the build should be produced and what a finished artefact should
+take. Free-text answer, verbatim:
+
+> I only want to do this once.  What should we do for a finished finished product?
+
+Offered options chosen verbatim: "Windows CI runner (Recommended)",
+"MSIX + portable zip (Recommended)", "Azure Trusted Signing (Recommended)".
+Asked where the Windows job runs — GitHub Actions on the public push mirror or
+a GitLab runner — answer verbatim:
+
+> GitLab self-hosted runner
+
+Then, verbatim:
+
+> I want the CI/CD pipeline to mirror the one for transcribe.  And I want to ensure that that pipeline is appropriately tuned/doesn't have bloat/isn't missing features.
+
+"transcribe" is MyWare Scribe — `gitlab-librewarelive:mywareorg/myware-scribe`,
+"Local, offline speaker diarization and transcription" (its README; its models
+live at `librewarelive/hippo-transcribe-models`, and this project carries
+`hippo_voice` build artefacts from before the rename). The mirror source named
+here is `myware-scribe/.gitlab-ci.yml`. "That pipeline" is read as the mirror
+source; the resulting pipeline is held to the same three tests.
+
+## Decision
+
+1. **Runners.** Builds run on GitLab self-hosted runners carrying the
+   `windows` (MSVC, PowerShell, Rust, Windows SDK) and `linux` tags — the fleet
+   requirements `myware-scribe/.gitlab-ci.yml` documents in its job comments.
+   GitHub Actions on the public push mirror was offered and declined.
+2. **Artefacts.** A signed MSIX (installable: Start Menu,
+   `windows.startupTask` autostart, uninstall) plus the portable
+   `voice-windows-x64.zip`, each with a `sha256sum`-format sidecar. The zip
+   carries the three executables, the sherpa DLLs, the staged VC++ runtime,
+   `README.md`/`LICENSE`/`models.lock`, and `install.ps1`/`uninstall.ps1`.
+3. **Signing.** Azure Trusted Signing ("Artifact Signing") through
+   `scripts/sign-azure.ps1`, with the six masked, Protected variables both
+   repositories document. Merge-request builds fall back to the self-signed
+   test certificate; a sign or verify failure fails the job.
+4. **Pipeline.** `.gitlab-ci.yml` mirrors `myware-scribe/.gitlab-ci.yml` as
+   below. Publication to the download host stays manual and outside the
+   pipeline: `scripts/publish-release.mjs` in the myware-store repo uploads to
+   the `myware-releases` R2 bucket served at myware.org `/releases/*`.
+
+## The mirror — copied, kept, dropped
+
+**Copied from `myware-scribe/.gitlab-ci.yml`:** one `build` stage with
+`linux-build` and `windows-build`; rules of a tag always, or a merge request
+whose diff touches `build-changes` (a docs-only commit builds nothing; a push
+to the default branch builds nothing — the merge request is the gate and a tag
+is the release); `interruptible: true` with a per-platform `resource_group`;
+lint and tests inside the build jobs (`cargo fmt --all --check`, `cargo lint`,
+`cargo test --workspace`); artefacts `when: always`, `expire_in: 1 week`, with
+sidecars beside every archive; the Azure Trusted Signing wiring and its
+provisioning comment; runner requirements as job comments.
+
+**Kept from this project's pipeline** (each catches a real failure class; none
+of it is bloat):
+
+- the extracted-tarball `install.sh --prefix` smoke with sandboxed XDG
+  directories and asserted `doctor` output;
+- `cargo fmt --all --check`, which the mirror source omits — a gap there, not
+  bloat here;
+- the baked-key binary assertions already in `scripts/package-linux.sh` and
+  `scripts/build-windows.ps1`, with `MYWARE_VOICE_LICENCE_PUBKEY` named in the
+  job variables as scribe names its own (the key is public: `11a1ac63…` is the
+  shared store key).
+
+**Dropped:**
+
+- `windows-cross` (mingw) and `windows-msix` (manual) fold into
+  `windows-build`, and `check` folds into `linux-build`. The GNU target loses
+  its only build — MSVC is the shipped configuration — along with the mingw
+  import-table assertion and the MSVC type-check line, which the real Windows
+  build supersedes;
+- the `cargo-registry` cache: its single `paths` entry is an absolute path,
+  which GitLab does not cache, so it has been inert; the tagged shell runners
+  persist their toolchains anyway. If this project returns to docker
+  executors, put `CARGO_HOME` inside the project and cache that.
+
+**Not copied** (and one bug not inherited):
+
+- `publish-models` / `publish-briefing-model` — this project's models are
+  upstream Hugging Face URLs by design (0001) and are never redistributed;
+- `pages` — the privacy policy is published from myware-store, not from here;
+- the mirror source's artefact bug: its header says the MSIX is signed in
+  `windows-build`, but its `artifacts.paths` never lists `dist/*.msix`, so the
+  package never leaves its runner. `windows-build` here collects `dist/*.msix`
+  and its sidecar;
+- `build-windows.log` in the artefact list — no script in this repo writes one
+  (0 matches under `scripts/`); add it if a transcript is ever added.
+
+## Preconditions
+
+- The `windows` and `linux` tagged runners must be visible to **this** project
+  (scribe's jobs assume the fleet; this project's jobs have run on docker
+  images so far). Until they are, nothing builds: the mirrored rules skip
+  branch pushes by design. Fallback if needed: `linux-build` keeps
+  `image: rust:1-bookworm`, and the Windows job waits on runner registration.
+- Validation therefore happens on a merge request or a tag, never on a plain
+  push to `main`. To restore a default-branch `check` is one `rules:` entry.
+
+## Phases (definition of done)
+
+- **0 — Contract record** — this file committed.
+- **1 — Pipeline mirror** — `.gitlab-ci.yml` matches "The mirror", and every
+  call it makes does what this record says (the executables are signed before
+  the zip).
+- **2 — Runners and first green run** — tagged runners confirmed visible to
+  this project; one merge-request or tag pipeline green, producing a signed
+  MSIX, the zip and their sidecars, with a non-empty Windows test run; the
+  README's CI paragraphs no longer describe `windows-cross`/`windows-msix`.
+- **3 — Runtime proof and small fixes** — `doctor` clean and one full
+  dictation round-trip (hotkey → capture → transcribe → clipboard → paste) on
+  a real Windows machine; the integration suite enabled on Windows (today it
+  is `#![cfg(unix)]`); the stale cue line (`src/main.rs`), peak RSS
+  (`src/main.rs`, `/proc`-only) and the UIPI elevated-target behaviour
+  (`src/inject/windows.rs`) resolved.
+- **4 — Release mechanics** — a toolchain pin (none exists today), the three
+  version literals bumped together (`Cargo.toml`, `settings/Cargo.toml`,
+  `packaging/PKGBUILD`), a CHANGELOG, and one tag publishing through
+  myware-store's `publish-release.mjs`.
