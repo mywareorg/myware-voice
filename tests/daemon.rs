@@ -1,10 +1,15 @@
 //! End to end over the real transport: a spawned daemon, a fake microphone and a
 //! fake recognizer.
 //!
-//! No model, no device and no display server, so this runs on any Linux CI box.
-//! The daemon is a separate process because that is the only way to exercise the
-//! socket and the process lifecycle together.
-#![cfg(unix)]
+//! No model, no device and no display server, so this runs on any CI box. The
+//! daemon is a separate process because that is the only way to exercise the
+//! transport and the process lifecycle together.
+//!
+//! The transport differs by platform (`src/transport.rs`): a Unix socket under
+//! `$XDG_RUNTIME_DIR` on Linux, a loopback port and a token in the state
+//! directory on Windows. The fixtures below set whichever base directory that
+//! platform resolves from; the fake environment variables, the wire and the
+//! requests are the same on both.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -35,6 +40,13 @@ impl Drop for Temp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The daemon's state directory, resolved the way the client resolves it:
+/// `$XDG_STATE_HOME` on Linux, `%LOCALAPPDATA%` on Windows. The fixture sets
+/// that base before any test asks.
+fn state_dir() -> PathBuf {
+    myware_voice::dirs::state_dir().expect("the fixture set the state directory base")
 }
 
 struct Daemon(Child);
@@ -81,19 +93,34 @@ impl Fixture {
         let wav = temp.0.join("speech.wav");
         audio::write_wav(&wav, samples, audio::SAMPLE_RATE).unwrap();
 
-        // The client in this process resolves the endpoint from these.
-        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-        std::env::set_var("XDG_STATE_HOME", &state_home);
+        // The client in this process resolves the endpoint and the state
+        // directory from these, exactly as the daemon does. Linux reads the XDG
+        // variables; Windows has no such thing and reads the machine-local base
+        // directory instead, so both roots point into this test's directory.
+        #[cfg(unix)]
+        let base_dirs: [(&str, &PathBuf); 2] = [
+            ("XDG_RUNTIME_DIR", &runtime),
+            ("XDG_STATE_HOME", &state_home),
+        ];
+        #[cfg(windows)]
+        let base_dirs: [(&str, &PathBuf); 2] = [
+            ("LOCALAPPDATA", &state_home),
+            ("APPDATA", &state_home),
+        ];
+        for (key, value) in base_dirs {
+            std::env::set_var(key, value);
+        }
         std::env::set_var("MYWARE_VOICE_CONFIG", &config_path);
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_myware-voice"));
+        command.arg("daemon");
+        for (key, value) in base_dirs {
+            command.env(key, value);
+        }
         command
-            .arg("daemon")
-            .env("XDG_RUNTIME_DIR", &runtime)
-            .env("XDG_STATE_HOME", &state_home)
-            // The config file is named outright rather than derived from
-            // `XDG_CONFIG_HOME`: this test edits it, and nothing else in the
-            // suite should have to care where it lives.
+            // The config file is named outright rather than derived from the
+            // platform's config directory: this test edits it, and nothing else
+            // in the suite should have to care where it lives.
             .env("MYWARE_VOICE_CONFIG", &config_path)
             .env("MYWARE_VOICE_FAKE_AUDIO", &wav)
             .env("MYWARE_VOICE_FAKE_DELIVERY", "1")
@@ -112,14 +139,16 @@ impl Fixture {
                 || daemon::request("status").is_ok(),
                 Duration::from_secs(15)
             ),
-            "the daemon never answered on its socket"
+            "the daemon never answered on its transport"
         );
         Self {
             _temp: temp,
             config_path,
-            // `XDG_STATE_HOME/myware-voice/log`, the same resolution the daemon
-            // uses, so a test can read what it wrote.
-            log_path: state_home.join("myware-voice").join("log"),
+            // `<state root>/myware-voice/log`, the same resolution the daemon
+            // uses, so a test can read what it wrote. Resolved through `dirs`
+            // rather than assembled here: the base directory name is the one
+            // platform-specific part.
+            log_path: state_dir().join("log"),
             _daemon: daemon,
         }
     }
@@ -387,9 +416,10 @@ fn streaming_commits_a_phrase_while_the_key_is_still_down() {
         "stream",
         "paste = \"none\"\ntones = false\nhistory = false\nstream_seconds = 0.5\n",
         Some("hello from the test"),
-        // A named window: a commit compares the focus read at the start with the
-        // focus read at delivery, and a desktop that cannot name one refuses to
-        // deliver anything. This test is about the commit, not that guard.
+        // A named window: on Linux a commit compares the focus read at the start
+        // with the focus read at delivery, and a desktop that cannot name one
+        // refuses to deliver anything. This test is about the commit, not that
+        // guard. Windows has no such identity and ignores the variable.
         &[("MYWARE_VOICE_FAKE_FOCUS", "foot:1")],
         // Tone, then a pause: the pause is what a commit waits for, so this lands
         // before the second press.
@@ -434,6 +464,10 @@ fn streaming_commits_a_phrase_while_the_key_is_still_down() {
     assert_eq!(status.last_error, None);
 }
 
+// Unix only: the real delivery path is exercised with POSIX shell scripts on
+// `PATH` standing in for `wl-copy` and friends. Windows delivery is the built-in
+// clipboard and `SendInput`, with no external tool to substitute.
+#[cfg(unix)]
 #[test]
 fn a_refused_stream_still_copies_the_phrase_and_keeps_its_history() {
     let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
@@ -517,11 +551,7 @@ fn a_refused_stream_still_copies_the_phrase_and_keeps_its_history() {
     assert_eq!(status.streaming, Some(false));
 
     // The phrases a refused session already committed are not thrown away.
-    let history_path = std::path::PathBuf::from(
-        std::env::var_os("XDG_STATE_HOME").expect("the fixture set the state home"),
-    )
-    .join("myware-voice")
-    .join("history.tsv");
+    let history_path = state_dir().join("history.tsv");
     let history = std::fs::read_to_string(&history_path).unwrap_or_default();
     assert!(
         history.contains("hello from the test"),
@@ -616,9 +646,14 @@ fn a_client_from_another_build_is_refused_and_told_why() {
     );
 
     // Raw, because `daemon::request` always sends this build's version: the point
-    // is a client from a build that speaks something else.
+    // is a client from a build that speaks something else. The token is the one
+    // part of the client that still has to be copied: on Windows the daemon
+    // refuses a request without it before it ever looks at the protocol.
     let mut stream = myware_voice::transport::connect().expect("connect");
-    let request = serde_json::json!({ "cmd": "status", "protocol": 99 });
+    let mut request = serde_json::json!({ "cmd": "status", "protocol": 99 });
+    if let Some(token) = myware_voice::transport::token() {
+        request["token"] = serde_json::Value::String(token);
+    }
     serde_json::to_writer(&mut stream, &request).expect("write request");
     stream.write_all(b"\n").expect("newline");
     let mut line = String::new();
@@ -729,6 +764,10 @@ fn a_spoken_quit_stops_the_daemon() {
     );
 }
 
+// Unix only: the flatten rule keys off the compositor's app id for a terminal
+// (`MYWARE_VOICE_FAKE_FOCUS=foot:1`). Windows has no per-window identity, and
+// its `Focus::is_terminal` is always false, so the rule cannot fire there.
+#[cfg(unix)]
 #[test]
 fn a_terminal_never_receives_a_newline() {
     let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
@@ -748,6 +787,9 @@ fn a_terminal_never_receives_a_newline() {
     assert_eq!(text.as_deref(), Some("hello world"));
 }
 
+// Unix only: the real clipboard path is driven through POSIX shell scripts on
+// `PATH` (`wl-copy`, `wl-paste`). Windows uses `arboard`, with nothing to shim.
+#[cfg(unix)]
 #[test]
 fn the_previous_clipboard_comes_back_at_the_next_press() {
     let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
@@ -819,6 +861,9 @@ fn the_previous_clipboard_comes_back_at_the_next_press() {
     let _ = daemon::request("quit");
 }
 
+// Unix only: same shell shims, plus a fake `wtype` that accepts the paste chord.
+// Windows pastes with `SendInput` and has no command to substitute.
+#[cfg(unix)]
 #[test]
 fn the_previous_clipboard_comes_back_once_the_paste_has_landed() {
     let _guard = ENV.lock().unwrap_or_else(|error| error.into_inner());
