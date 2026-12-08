@@ -20,10 +20,14 @@
 # outside this pipeline: scripts/publish-release.mjs in the myware-store repo
 # uploads to the `myware-releases` R2 bucket served at myware.org /releases/*.
 #
-# The old `check`, `windows-cross` and `windows-msix` jobs are gone on purpose:
-# lint and tests moved into linux-build, and the windows runner compiles the
-# shipped MSVC target for real, which supersedes both the mingw cross-build and
-# the type-check-only pass.
+# Runners are GitLab.com's hosted fleet (0002, amendment of 2026-12-08): the
+# Windows one behind `saas-windows-medium-amd64`, the Linux one taking untagged
+# docker jobs as it always has. The mirror source assumes self-hosted `linux`
+# and `windows` tags; on this instance those tags matched nothing and every job
+# that carried one died at 0 s with no runner. The old `check`, `windows-cross`
+# and `windows-msix` jobs are gone on purpose: lint and tests moved into
+# linux-build, and the Windows build compiles the shipped MSVC target for real,
+# which supersedes both the mingw cross-build and the type-check-only pass.
 
 stages: [build]
 
@@ -48,12 +52,20 @@ stages: [build]
 
 windows-build:
   stage: build
-  # Runner requirement: a Windows runner carrying the `windows` tag, with the
-  # MSVC toolchain (link.exe), PowerShell, the Rust toolchain, and the Windows
-  # SDK command-line tools (makeappx/makepri/signtool for the MSIX —
-  # scripts/windows-sdk.ps1 fetches them). scripts/fetch-sherpa.ps1 wants 7-Zip
-  # or Git for Windows' bzip2, and downloads a standalone 7-Zip itself if
-  # neither is there.
+  # Runner: GitLab.com's hosted Windows runner (Beta — "not recommended for
+  # production workloads"; 0002 records why this was still chosen). The image is
+  # Windows Server 2022 and its toolset is not guaranteed: this job wants the
+  # MSVC toolchain (link.exe), PowerShell, Rust and the Windows SDK command-line
+  # tools (makeappx/makepri/signtool). The first run measures what is missing;
+  # the repo's scripts fetch what they can (fetch-sherpa.ps1 downloads 7-Zip
+  # when neither 7-Zip nor Git's bzip2 is there, windows-sdk.ps1 fetches the SDK
+  # tools). In the beta the shared compute-minute quota applies in the same
+  # manner as Linux runners, and a fresh VM takes ~5 minutes to provision: a
+  # pending start is normal, a job dead at 0 s with no runner is not. The VM is
+  # not a docker executor — `image:` and `services:` do not work here. If
+  # `saas-windows-medium-amd64` is rejected and the job sits with no runner, the
+  # older `shared-windows`/`windows` tag pair from the beta docs is the
+  # fallback.
   #
   # Optional Azure Trusted Signing (Microsoft "Artifact Signing"): when all six
   # variables below are masked CI/CD variables on this runner, build-windows.ps1
@@ -69,7 +81,9 @@ windows-build:
   #      complete validation first (days to weeks), so start it early.
   #   2. An Entra app registration with a client secret, granted the
   #      "Artifact Signing Certificate Profile Signer" role on that account.
-  #   3. The Artifact Signing Client Tools on the runner:
+  #   3. The Artifact Signing Client Tools. On the hosted image `winget` may be
+  #      absent and any install is per-run work; if so, install from the Client
+  #      Tools MSI and point AZURE_CODESIGN_DLIB at Azure.CodeSigning.Dlib.dll:
   #      winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
   #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
   #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT,
@@ -78,7 +92,7 @@ windows-build:
   #      Mark all six Protected, and protect main and the v* tag pattern:
   #      protected variables inject only on protected refs, so merge-request
   #      builds sign nothing and only main and tags get a production signature.
-  tags: [windows]
+  tags: [saas-windows-medium-amd64]
   interruptible: true
   resource_group: windows-build
   rules:
@@ -105,12 +119,14 @@ windows-build:
 
 linux-build:
   stage: build
-  # Runner requirement: a Linux runner carrying the `linux` tag, x86_64, with
-  # bash, pkg-config and the ALSA, xkbcommon and Wayland development libraries
-  # (cpal and the settings window build against them), bzip2/curl/ca-certificates
-  # for the sherpa fetch, and a Rust toolchain with the rustfmt and clippy
-  # components (`cargo lint` is `clippy --workspace --all-targets`, per
-  # .cargo/config.toml).
+  # Runner: the hosted Linux docker runner, untagged, as this project always
+  # used. The mirror source's `tags: [linux]` matched nothing on this instance
+  # (0002, amendment of 2026-12-08). The image needs ALSA, xkbcommon and
+  # Wayland development libraries (cpal and the settings window build against
+  # them), bzip2/curl/ca-certificates for the sherpa fetch, and a Rust toolchain
+  # with the rustfmt and clippy components (`cargo lint` is
+  # `clippy --workspace --all-targets`, per .cargo/config.toml); the first
+  # script lines install exactly that.
   #
   # Baked licence key: MYWARE_VOICE_LICENCE_PUBKEY is set below to the shipping
   # public key, the same value as LICENCE_PUBKEY_DEFAULT in src/licence.rs and
@@ -118,7 +134,7 @@ linux-build:
   # signatures and signs nothing. Naming it explicitly (rather than letting the
   # build fall back) makes the build log the key it bakes, and the scripts'
   # binary-grep checks prove that key is in the artefacts.
-  tags: [linux]
+  image: rust:1-bookworm
   interruptible: true
   resource_group: linux-build
   rules:
@@ -128,6 +144,9 @@ linux-build:
   variables:
     MYWARE_VOICE_LICENCE_PUBKEY: "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6"
   script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev bzip2 curl ca-certificates
+    - rustup component add rustfmt clippy
     - cargo fmt --all --check
     - cargo lint
     - cargo test --workspace

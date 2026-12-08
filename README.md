@@ -694,8 +694,8 @@ settings window is the app's face and the daemon has no window of its own. The
 given silence rather than an error.
 
 CI mirrors `myware-scribe`'s pipeline (see `docs/decisions/0002-windows-release.md`):
-`windows-build` and `linux-build`, each behind its runner tag, a merge request as
-the gate and a tag as the release. `windows-build` runs `build-windows.ps1` and
+`windows-build` and `linux-build` run on GitLab.com's hosted runners, with a
+merge request as the gate and a tag as the release. `windows-build` runs `build-windows.ps1` and
 then `package-msix.ps1`, so the CI artefacts are the signed MSIX,
 `voice-windows-x64.zip`, and their `.sha256` sidecars.
 

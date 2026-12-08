@@ -131,3 +131,36 @@ of it is bloat):
   version literals bumped together (`Cargo.toml`, `settings/Cargo.toml`,
   `packaging/PKGBUILD`), a CHANGELOG, and one tag publishing through
   myware-store's `publish-release.mjs`.
+
+## Amendment — 2026-12-08: hosted runners, measured
+
+Later wording, verbatim:
+
+> give me a further breakdown of github vs gitlab.  I'm inclined to pick Git Lab. But I need to know more about the trade offs.
+
+and the choice, verbatim: "GitLab hosted Windows beta".
+
+**What changed.** Decision 1 is superseded: builds run on GitLab.com's hosted
+runners, not self-hosted ones. `windows-build` takes the hosted Windows runner
+(`tags: [saas-windows-medium-amd64]`); `linux-build` returns to the docker form
+this project always used (`image: rust:1-bookworm`, untagged). Artefacts,
+signing and the mirror shape are unchanged.
+
+**Measured grounds, not declared.** Every `windows-build` and `linux-build` job
+in myware-scribe's history — 25 of them — died at 0 s with no runner attached,
+and `tags: [linux]` matched nothing on this instance: the only runner that ever
+executed anything is the hosted Linux one (`k8s.saas-linux-small-amd64…`),
+which takes untagged jobs. GitLab.com's hosted Windows runner is Beta ("not
+recommended for production workloads"), uninvested for ~2 years per
+gitlab-com/Product#5452, and draws compute minutes at a cost factor this record
+does not verify — check Settings → Usage Quotas after the first run. GitHub
+Actions was priced in the open (`docs.github.com`: "Public repositories: This
+usage remains free") and declined again.
+
+**Superseded precondition.** "The `windows` and `linux` tagged runners must be
+visible to this project" is withdrawn. The operative risk is now the hosted
+Windows image's toolset (MSVC, Rust, Windows SDK, Azure Client Tools): the
+first run measures what is missing, and the scripts fetch what they can
+(`fetch-sherpa.ps1` downloads 7-Zip, `windows-sdk.ps1` fetches the SDK tools).
+Phase 2's definition of done stands: one merge-request or tag pipeline green,
+signed MSIX and zip with sidecars, non-empty Windows test run.
