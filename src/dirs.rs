@@ -302,11 +302,23 @@ mod tests {
             PathBuf::from("/tmp/elsewhere/config.toml")
         );
 
-        let plain = env_of(&[("XDG_CONFIG_HOME", "/xdg/config")]);
-        assert_eq!(
-            config_file_from(&plain).unwrap(),
-            PathBuf::from("/xdg/config/myware-voice/config.toml")
+        // The derived path comes from the platform's own config directory, so
+        // the fixture has to name whichever base this build resolves from. The
+        // Windows rules are still exercised on any host through `resolve_for`
+        // below; only this derived case is inherently the running platform's.
+        #[cfg(unix)]
+        let (plain, derived) = (
+            env_of(&[("XDG_CONFIG_HOME", "/xdg/config")]),
+            PathBuf::from("/xdg/config/myware-voice/config.toml"),
         );
+        #[cfg(windows)]
+        let (plain, derived) = (
+            env_of(&[("APPDATA", r"C:\Users\me\AppData\Roaming")]),
+            PathBuf::from(r"C:\Users\me\AppData\Roaming")
+                .join("myware-voice")
+                .join("config.toml"),
+        );
+        assert_eq!(config_file_from(&plain).unwrap(), derived);
     }
 
     /// The rules that only run on Windows, exercised on any host.

@@ -130,7 +130,11 @@ of it is bloat):
 - **4 — Release mechanics** — a toolchain pin (none exists today), the three
   version literals bumped together (`Cargo.toml`, `settings/Cargo.toml`,
   `packaging/PKGBUILD`), a CHANGELOG, and one tag publishing through
-  myware-store's `publish-release.mjs`.
+  myware-store's `publish-release.mjs`. The publisher refuses any artefact
+  without a matching name + sha256 entry in the store's `releases.json`, so that
+  manifest is edited (with real hashes) and the worker redeployed before the
+  first publish; `apps.voice.version` there is also what "Check for updates"
+  compares against.
 
 ## Amendment — 2026-12-08: hosted runners, measured
 

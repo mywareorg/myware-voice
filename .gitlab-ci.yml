@@ -178,16 +178,24 @@ linux-build:
     - |
       version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
       tar -xzf dist/voice-linux-x86_64.tar.gz -C /tmp
+      # install.sh refuses root ("run this as your user, not root"), and a docker
+      # job is root. The smoke runs as an unprivileged user against sandboxed
+      # directories, which is also closer to how a user runs it.
+      useradd -m smoke
       prefix=$(mktemp -d)
-      /tmp/myware-voice-$version-linux-x64/install.sh --prefix "$prefix"
+      sandbox=$(mktemp -d)
+      mkdir -p "$sandbox/rt" "$sandbox/state" "$sandbox/data" "$sandbox/config"
+      chown -R smoke:smoke "/tmp/myware-voice-$version-linux-x64" "$prefix" "$sandbox"
+      runuser -u smoke -- "/tmp/myware-voice-$version-linux-x64/install.sh" --prefix "$prefix"
       test -x "$prefix/bin/myware-voice"
       test -x "$prefix/libexec/myware-voice/myware-voice-overlay"
       grep -q "^Exec=$prefix/libexec/myware-voice/myware-voice-settings$" \
         "$prefix/share/applications/myware-voice.desktop"
-      out=$(XDG_RUNTIME_DIR=$(mktemp -d) \
-        XDG_STATE_HOME=$(mktemp -d) \
-        XDG_DATA_HOME=$(mktemp -d) \
-        XDG_CONFIG_HOME=$(mktemp -d) \
+      out=$(runuser -u smoke -- env HOME="$sandbox" \
+        XDG_RUNTIME_DIR="$sandbox/rt" \
+        XDG_STATE_HOME="$sandbox/state" \
+        XDG_DATA_HOME="$sandbox/data" \
+        XDG_CONFIG_HOME="$sandbox/config" \
         "$prefix/bin/myware-voice" doctor 2>&1 || true)
       echo "$out"
       echo "$out" | grep -q "sherpa-onnx"
