@@ -57,10 +57,12 @@ windows-build:
   # production workloads"; 0002 records why this was still chosen). The image is
   # Windows Server 2022 and its toolset is not guaranteed: this job wants the
   # MSVC toolchain (link.exe), PowerShell, Rust and the Windows SDK command-line
-  # tools (makeappx/makepri/signtool). The first run measures what is missing;
-  # the repo's scripts fetch what they can (fetch-sherpa.ps1 downloads 7-Zip
-  # when neither 7-Zip nor Git's bzip2 is there, windows-sdk.ps1 fetches the SDK
-  # tools). In the beta the shared compute-minute quota applies in the same
+  # tools (makeappx/makepri/signtool). The image is bare where it matters — the
+  # first hosted run died at `cargo not found` — so ci-windows-bootstrap.ps1
+  # inventories it and installs Rust and the VS Build Tools when they are
+  # absent; the other scripts fetch what they can (fetch-sherpa.ps1 downloads
+  # 7-Zip when neither 7-Zip nor Git's bzip2 is there, windows-sdk.ps1 fetches
+  # the SDK tools). In the beta the shared compute-minute quota applies in the same
   # manner as Linux runners, and a fresh VM takes ~5 minutes to provision: a
   # pending start is normal, a job dead at 0 s with no runner is not. The VM is
   # not a docker executor — `image:` and `services:` do not work here. If
@@ -101,6 +103,11 @@ windows-build:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *build-changes
   script:
+    # Inventory the image and install what it lacks (Rust, VS Build Tools). The
+    # PATH line below runs in the runner's own session, so the two powershell
+    # children after it inherit rustup's install path.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-bootstrap.ps1
+    - '$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"'
     # One script, shared with a local release build: it runs the tests (unless
     # -SkipTests), stages the Visual C++ runtime beside the exes, checks the
     # baked licence key is in the binary, signs the staged executables when the
