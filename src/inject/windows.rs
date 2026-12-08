@@ -75,7 +75,8 @@ pub fn copy(text: &str) -> Result<()> {
 ///
 /// An elevated foreground window will not accept injected input (UIPI). Nothing
 /// can be done about that from a normal-privilege process: the transcript stays on
-/// the clipboard and the caller's fallback tells the user to paste it.
+/// the clipboard and this error becomes the status line, the log entry and the
+/// balloon that tells the user to paste it.
 pub fn paste(method: PasteMethod, _focus: Option<&Focus>) -> Result<PasteMethod> {
     if method == PasteMethod::None {
         return Ok(PasteMethod::None);

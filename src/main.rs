@@ -19,6 +19,8 @@ use myware_voice::popup;
 use myware_voice::sherpa::Sherpa;
 use myware_voice::suggest;
 use myware_voice::text::{self, Outcome};
+#[cfg(windows)]
+use myware_voice::tone;
 
 #[derive(Parser)]
 #[command(
@@ -614,7 +616,7 @@ fn doctor() -> Result<()> {
         println!("clipboard     built in (arboard)");
         println!("paste         built in (SendInput)");
         println!("hotkey        {}", config.hotkey);
-        println!("cue player    not implemented on Windows yet");
+        println!("cue player    {}", tone::player());
     }
     Ok(())
 }
@@ -1019,7 +1021,25 @@ fn peak_rss_mib() -> u64 {
             .map(|kb| kb / 1024)
             .unwrap_or(0)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+        let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let asked =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        if asked == 0 {
+            return 0;
+        }
+        // `VmHWM` above is kB and `PeakWorkingSetSize` is bytes; both answers are
+        // MiB, which is what the caller prints.
+        counters.PeakWorkingSetSize as u64 / (1024 * 1024)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         0
     }

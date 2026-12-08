@@ -1184,6 +1184,7 @@ impl Daemon {
         let paste_at = Instant::now();
         let method = inject::paste(self.config.paste, focus_now.as_ref());
         let paste_ms = since(paste_at);
+        let refused = matches!(method, Err(_));
         match method {
             Ok(crate::config::PasteMethod::None) => {
                 inject::notify("Transcript copied", "No paste tool available");
@@ -1191,7 +1192,11 @@ impl Daemon {
             // The text is in the window; the copy of it is no longer needed.
             Ok(_) => self.schedule_restore(),
             Err(error) => {
-                note_error(&format!("paste failed: {error:#}"));
+                let reason = format!("paste failed: {error:#}");
+                note_error(&reason);
+                if let Ok(mut status) = self.status.lock() {
+                    status.last_error = Some(reason);
+                }
                 inject::notify("Transcript copied", "Paste failed; paste it yourself");
             }
         }
@@ -1209,7 +1214,11 @@ impl Daemon {
             paste_ms,
             timings.total_ms
         ));
-        self.clear_error();
+        // A failed paste is why the phrase is only on the clipboard; that reason
+        // is the last error until something actually lands.
+        if !refused {
+            self.clear_error();
+        }
         self.set(Phase::Idle);
         Ok(())
     }

@@ -49,6 +49,15 @@ impl Cue {
     }
 }
 
+/// Which cue player this build uses, for `doctor`.
+///
+/// The Windows cue is the OS itself, so there is no binary to look for; naming
+/// it here keeps the report and the player from drifting apart.
+#[cfg(windows)]
+pub fn player() -> &'static str {
+    "built in (PlaySoundW)"
+}
+
 /// Play a cue, or do nothing if there is no player or no runtime directory.
 pub fn play(cue: Cue) {
     std::thread::spawn(move || {
