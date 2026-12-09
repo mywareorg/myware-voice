@@ -60,8 +60,9 @@ source; the resulting pipeline is held to the same three tests.
 whose diff touches `build-changes` (a docs-only commit builds nothing; a push
 to the default branch builds nothing — the merge request is the gate and a tag
 is the release); `interruptible: true` with a per-platform `resource_group`;
-lint and tests inside the build jobs (`cargo fmt --all --check`, `cargo lint`,
-`cargo test --workspace`); artefacts `when: always`, `expire_in: 1 week`, with
+lint and tests inside the build jobs (`cargo fmt --all --check`,
+`cargo lint-strict`, `cargo test --workspace` — stricter than the mirror
+source, whose `cargo lint` keeps a warning backlog this project does not); artefacts `when: always`, `expire_in: 1 week`, with
 sidecars beside every archive; the Azure Trusted Signing wiring and its
 provisioning comment; runner requirements as job comments.
 
