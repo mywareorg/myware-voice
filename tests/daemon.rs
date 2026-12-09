@@ -103,10 +103,8 @@ impl Fixture {
             ("XDG_STATE_HOME", &state_home),
         ];
         #[cfg(windows)]
-        let base_dirs: [(&str, &PathBuf); 2] = [
-            ("LOCALAPPDATA", &state_home),
-            ("APPDATA", &state_home),
-        ];
+        let base_dirs: [(&str, &PathBuf); 2] =
+            [("LOCALAPPDATA", &state_home), ("APPDATA", &state_home)];
         for (key, value) in base_dirs {
             std::env::set_var(key, value);
         }

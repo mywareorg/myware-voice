@@ -156,7 +156,10 @@ linux-build:
     - apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev bzip2 curl ca-certificates
     - rustup component add rustfmt clippy
     - cargo fmt --all --check
-    - cargo lint
+    # `-D warnings` is the point: without it this job reports drift nobody acts
+    # on (the mirror source lints without it and keeps a warning backlog; this
+    # project has none to keep).
+    - cargo lint-strict
     - cargo test --workspace
     # One script, shared with a local release build: it builds the workspace
     # (the tarball carries the settings window and the overlay, and the tray

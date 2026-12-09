@@ -1184,7 +1184,7 @@ impl Daemon {
         let paste_at = Instant::now();
         let method = inject::paste(self.config.paste, focus_now.as_ref());
         let paste_ms = since(paste_at);
-        let refused = matches!(method, Err(_));
+        let refused = method.is_err();
         match method {
             Ok(crate::config::PasteMethod::None) => {
                 inject::notify("Transcript copied", "No paste tool available");
