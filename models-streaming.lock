@@ -7,7 +7,13 @@
 # trained on LibriSpeech; attribution is required in the About text.
 version = "en-2023-06-26-int8"
 dir = "streaming-zipformer-en-int8"
-base = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main"
+# Our own mirror, one immutable revision per package (models.lock records why:
+# `resolve/main` is a mutable branch tip and upstream re-pushes have broken
+# installs). This base is where `myware-voice model download --streaming` starts.
+base = "https://myware.org/releases/models/streaming-zipformer-en-int8-v1"
+# Documented upstream mirror, tried only when `base` fails. Informational: it
+# drifts, and a mismatch is a clean failure rather than an accepted file.
+fallback_base = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main"
 license = "Apache-2.0"
 attribution = "k2-fsa/icefall streaming zipformer (en-2023-06-26); ONNX export by k2-fsa/sherpa-onnx"
 

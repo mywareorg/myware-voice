@@ -5,7 +5,15 @@
 # its components.
 version = "v3-int8"
 dir = "parakeet-v3-int8"
-base = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main"
+# Our own mirror, one immutable revision per package. `resolve/main` below is a
+# branch tip: Hugging Face re-pushed encoder.int8.onnx (pinned 1afbe69c…, served
+# 269c3819…), which broke every download until a new release. The mirror serves
+# the bytes pinned here and never changes under a version.
+base = "https://myware.org/releases/models/parakeet-v3-int8-v1"
+# Documented mirror, tried only when `base` fails. It is the upstream Hugging
+# Face export directory and is expected to drift, so a mismatch there is a hard
+# failure of the download, not a reason to accept other bytes.
+fallback_base = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main"
 license = "CC-BY-4.0"
 attribution = "NVIDIA parakeet-tdt-0.6b-v3; ONNX export by k2-fsa/sherpa-onnx"
 

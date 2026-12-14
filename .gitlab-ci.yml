@@ -34,6 +34,10 @@ spec:
 #                      pipeline's windows-build job, so a signing fix is
 #                      provable without a recompile. Started with the
 #                      sign_repair_job_id pipeline input.
+#   model-drift-check  schedule only: proves the model mirror still serves the
+#                      bytes the locks pin, and reports upstream Hugging Face
+#                      drift without failing on it. Never runs on a push or a
+#                      tag.
 #
 # CI emits the artefacts with checksums: voice-linux-x86_64.tar.gz (+ .sha256),
 # voice-windows-x64.zip (+ .sha256) and the MSIX (+ .sha256). A tag pipeline
@@ -104,6 +108,29 @@ signing-preflight:
         echo "Protected variables inject only on protected refs; confirm this tag matches the protected v* pattern."
         exit 1
       fi
+
+model-drift-check:
+  stage: preflight
+  # Daily alarm, and only ever that: `rules:` below matches a pipeline created by
+  # a schedule, so no push, merge request or tag can trip it. The schedule
+  # itself is created in the UI (the token used to make CI edits here has no
+  # schedule scope).
+  #
+  # What it catches: the lock pins the bytes a mirror must serve. Hugging Face
+  # `resolve/main` is a mutable branch tip and re-pushed encoder.int8.onnx on
+  # 2026-12-14 (pinned 1afbe69c…, served 269c3819…), which is what made the
+  # download move to myware.org/releases/models/<package>-v1 and made the lock
+  # compiled-in-but-refreshable. This job proves the mirror still holds the
+  # pinned bytes; a mismatch is a hard failure. The `fallback_base` mirror is
+  # probed too and printed without failing — upstream drift is expected.
+  image: alpine:3
+  interruptible: true
+  resource_group: model-drift
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  script:
+    - apk add --no-cache curl
+    - sh scripts/check-model-drift.sh
 
 windows-build:
   stage: build
