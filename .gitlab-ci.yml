@@ -1,3 +1,13 @@
+spec:
+  inputs:
+    sign_repair_job_id:
+      default: ''
+      description: 'The windows-build job id whose stage to sign and package. Leave empty to keep windows-sign-repair out of the pipeline.'
+    sign_repair_ref:
+      default: ''
+      description: 'Optional: the tag that job built. Provenance echo only.'
+---
+
 # Windows smoke and release: docs/decisions/0002-windows-release.md and
 # docs/decisions/0003-windows-store-test.md. The shape mirrors
 # myware-scribe/.gitlab-ci.yml — "the one for transcribe" (0002).
@@ -22,7 +32,8 @@
 #                      signing-only re-run never recompiles.
 #   windows-sign-repair  manual only: windows-sign's body run against another
 #                      pipeline's windows-build job, so a signing fix is
-#                      provable without a recompile. Needs SIGN_REPAIR_JOB_ID.
+#                      provable without a recompile. Started with the
+#                      sign_repair_job_id pipeline input.
 #
 # CI emits the artefacts with checksums: voice-linux-x86_64.tar.gz (+ .sha256),
 # voice-windows-x64.zip (+ .sha256) and the MSIX (+ .sha256). A tag pipeline
@@ -252,12 +263,21 @@ windows-sign-repair:
   # `ref: $SIGN_REPAIR_REF` and `artifacts: true` is the cleaner form to restore.
   #
   # Never runs implicitly: the job is created only for a pipeline deliberately
-  # started with SIGN_REPAIR_JOB_ID set, which is also the compute-cost control.
+  # started with sign_repair_job_id set, which is also the compute-cost control.
+  # It has to be a pipeline input, not a variable: on GitLab.com the Run pipeline
+  # form offers Inputs and no free-form variables ("There are no inputs for this
+  # configuration"), and a variable-only gate leaves a pipeline with nothing to
+  # run ("The resulting pipeline would have been empty"). Inputs interpolate
+  # before the pipeline is created, so the rule below can see the value.
+  # Tag and merge-request pipelines are unaffected: both inputs default to empty
+  # and this job stays out of the pipeline.
+  #
   # Trigger path (the desk token 403s as a non-member, so no glab):
   #   Build > Pipelines > open the source pipeline > open its windows-build job >
-  #   copy the job id from the job-page URL
+  #   copy the job id from the job-page URL (e.g. 18966535354)
   #   Build > Pipelines > Run pipeline > ref main (the fixed scripts) >
-  #   add SIGN_REPAIR_JOB_ID=<id>, optional SIGN_REPAIR_REF=<tag> > Run.
+  #   the form shows two inputs: sign_repair_job_id = that id,
+  #   sign_repair_ref = the tag it built (e.g. v0.2.0-rc3) > Run.
   #
   # Signing policy is windows-sign's, unchanged: all six AZURE_* variables or
   # none, on Azure Trusted Signing, with no local certificate anywhere.
@@ -265,8 +285,11 @@ windows-sign-repair:
   tags: [saas-windows-medium-amd64]
   interruptible: true
   resource_group: windows-build
+  variables:
+    SIGN_REPAIR_JOB_ID: $[[ inputs.sign_repair_job_id ]]
+    SIGN_REPAIR_REF: $[[ inputs.sign_repair_ref ]]
   rules:
-    - if: $SIGN_REPAIR_JOB_ID
+    - if: '"$[[ inputs.sign_repair_job_id ]]" != ""'
   before_script:
     - |
       $ref = if ($env:SIGN_REPAIR_REF) { $env:SIGN_REPAIR_REF } else { 'unspecified' }
