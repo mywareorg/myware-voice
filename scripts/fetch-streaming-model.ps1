@@ -57,7 +57,14 @@ foreach ($file in $files) {
     $part = "$target.part"
     $url = "$base/$($file.Name)"
     Write-Host ("fetch   {0}" -f $file.Name)
+    # curl -f reports a failed transfer on stderr and exits non-zero; the throw
+    # below is the handler and must be the error that surfaces. Windows PowerShell
+    # 5.1 can wrap native stderr into a terminating NativeCommandError under
+    # $ErrorActionPreference = 'Stop'.
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     & curl.exe -fSL --retry 3 --continue-at - -o $part $url
+    $ErrorActionPreference = $eap
     if ($LASTEXITCODE -ne 0) {
         throw "curl failed with exit code $LASTEXITCODE for $($file.Name)"
     }

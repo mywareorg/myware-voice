@@ -118,7 +118,14 @@ function Find-ArtifactSigningDlib {
 function Ensure-SigningRuntime {
     $hasDotNet8 = $false
     if (Get-Command dotnet -ErrorAction SilentlyContinue) {
+        # `2>$null` makes Windows PowerShell 5.1 wrap dotnet's stderr into
+        # ErrorRecords, which terminate under $ErrorActionPreference = 'Stop'.
+        # This is a probe for a version string, so the exit code and the noise do
+        # not matter: localize 'Continue'.
+        $eap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         $runtimes = & dotnet --list-runtimes 2>$null
+        $ErrorActionPreference = $eap
         $hasDotNet8 = [bool]($runtimes -match 'Microsoft\.NETCore\.App 8\.')
     }
     if ($hasDotNet8) {

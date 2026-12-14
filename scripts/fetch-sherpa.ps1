@@ -75,12 +75,22 @@ function Expand-WithSevenZip {
         [Parameter(Mandatory = $true)][string]$Destination
     )
 
+    # 7-Zip reports an unusable archive on stderr and exits non-zero, which is
+    # expected here: Expand-SherpaArchive falls back to tar and then to the
+    # standalone extractor. Windows PowerShell 5.1 wraps native stderr that joins
+    # a pipeline into ErrorRecords, and with $ErrorActionPreference = 'Stop' the
+    # first one is terminating, so localize 'Continue' and read only the exit code.
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     & $SevenZip x -y "-o$Destination" $Archive | Out-Null
+    $ErrorActionPreference = $eap
     if ($LASTEXITCODE -ne 0) { return $false }
 
     $inner = Join-Path $Destination ([System.IO.Path]::GetFileNameWithoutExtension($Archive))
     if ((Test-Path -LiteralPath $inner) -and ($inner -like "*.tar")) {
+        $ErrorActionPreference = 'Continue'
         & $SevenZip x -y "-o$Destination" $inner | Out-Null
+        $ErrorActionPreference = $eap
         if ($LASTEXITCODE -ne 0) { return $false }
         Remove-Item -LiteralPath $inner -Force -ErrorAction SilentlyContinue
     }
@@ -135,7 +145,12 @@ function Expand-SherpaArchive {
     if ($bzip2) {
         $env:PATH = "$(Split-Path -Parent $bzip2);$env:PATH"
         Write-Host "extracting with tar and bzip2"
+        # A tar that cannot decompress exits non-zero and says so on stderr; the
+        # fallback below is the handler. Same class as the 7-Zip call above.
+        $eap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         & tar.exe -xf $Archive -C $Destination
+        $ErrorActionPreference = $eap
         if ($LASTEXITCODE -eq 0) { return }
     }
 
@@ -174,7 +189,14 @@ New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $tarball = Join-Path $Dest "$archive.tar.bz2"
 if (-not (Test-Path -LiteralPath $tarball)) {
     Write-Host "downloading sherpa-onnx $version"
+    # curl -f reports a failed transfer on stderr and exits non-zero; the throw
+    # below is the handler and must be the error that surfaces. Windows PowerShell
+    # 5.1 can wrap native stderr into a terminating NativeCommandError under
+    # $ErrorActionPreference = 'Stop', which preempted this throw locally.
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     & curl.exe -fSL --retry 3 -o $tarball $url
+    $ErrorActionPreference = $eap
     if ($LASTEXITCODE -ne 0) { throw "curl failed with exit code $LASTEXITCODE" }
 }
 

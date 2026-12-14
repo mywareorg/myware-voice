@@ -65,7 +65,14 @@ if (-not $NoStartup) {
 }
 
 $client = Join-Path $target 'myware-voice.exe'
+# `status` exits non-zero when no daemon is running, which is the normal case on
+# a first install: that is data, read below. `*>` redirects native stderr too,
+# and Windows PowerShell 5.1 wraps redirected stderr into ErrorRecords that
+# terminate under $ErrorActionPreference = 'Stop', so localize 'Continue'.
+$eap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 & $client status *> $null
+$ErrorActionPreference = $eap
 if ($LASTEXITCODE -ne 0) {
     Start-Process -FilePath (Join-Path $target 'myware-voice-daemon.exe')
     Start-Sleep -Milliseconds 800

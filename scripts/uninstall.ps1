@@ -29,7 +29,14 @@ if (-not $Force) {
 }
 
 if (Test-Path -LiteralPath $client) {
+    # Quitting a daemon that is already gone exits non-zero, which is fine here.
+    # `*>` redirects native stderr too, and Windows PowerShell 5.1 wraps redirected
+    # stderr into ErrorRecords that terminate under
+    # $ErrorActionPreference = 'Stop', so localize 'Continue'.
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     & $client quit *> $null
+    $ErrorActionPreference = $eap
     Write-Host 'daemon stopped'
 }
 
