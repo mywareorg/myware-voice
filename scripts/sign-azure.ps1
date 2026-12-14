@@ -237,7 +237,10 @@ foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\LocalMachine\My')) {
 # later means the identity is fine and the service is refusing the SIGN (the
 # 403 checklist); a failure here means the AZURE_* identity variables are wrong
 # or expired. The error text is reduced to its code: AAD error descriptions
-# echo values that CI masks anyway.
+# echo values that CI masks anyway. The Artifact Signing AAD resource is the
+# GLOBAL host: the per-region hosts are not AAD resources and answer
+# AADSTS500011 (measured; psign, Hanselman and Q&A 5877886 all use
+# https://codesigning.azure.net/.default).
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $tokenUri = "https://login.microsoftonline.com/$env:AZURE_TENANT_ID/oauth2/v2.0/token"
 $tokenBody = @{
@@ -246,14 +249,16 @@ $tokenBody = @{
     client_secret = $env:AZURE_CLIENT_SECRET
 }
 $endpointRoot = $endpoint -replace '/+$', ''
+$signingToken = $null
 foreach ($probe in @(
         @{ Name = 'identity'; Scope = 'https://management.azure.com/.default' },
-        @{ Name = 'codesigning'; Scope = "$endpointRoot/.default" })) {
+        @{ Name = 'codesigning'; Scope = 'https://codesigning.azure.net/.default' })) {
     try {
-        $null = Invoke-RestMethod -Method Post -Uri $tokenUri `
+        $response = Invoke-RestMethod -Method Post -Uri $tokenUri `
             -ContentType 'application/x-www-form-urlencoded' `
             -Body ($tokenBody + @{ scope = $probe.Scope }) -TimeoutSec 30
         Write-Host "probe token $($probe.Name): 200"
+        if ($probe.Name -eq 'codesigning') { $signingToken = $response.access_token }
     } catch {
         $details = ''
         if ($_.ErrorDetails) { $details = "$($_.ErrorDetails.Message)" }
@@ -268,9 +273,73 @@ foreach ($probe in @(
     }
 }
 
-# Endpoint and timestamp reachability. The FAQ names a blocked endpoint as one
-# 403 cause, and prescribes `curl http://timestamp.acs.microsoft.com` answering
-# 200 as the timestamp health check.
+# The service-side A/B test: submit one throwaway digest to the data-plane
+# :sign LRO (CertificateProfileOperations_Sign, api-version
+# 2023-06-15-preview) with the same identity, account and profile the dlib
+# uses. A completed Succeeded operation means the SERVICE signs for this
+# configuration and the failing layer is the signtool/dlib bridge; a 403 at
+# digest submission is the documented service-side class
+# (learn.microsoft.com/answers/questions/6042077) whose remedy is a Microsoft
+# support ticket carrying the CorrelationId from the metadata file. Costs one
+# signature of quota per run; never fatal.
+if ($signingToken) {
+    $probeDigest = [Convert]::ToBase64String(
+        [System.Security.Cryptography.SHA256]::Create().ComputeHash(
+            [System.Text.Encoding]::UTF8.GetBytes('myware-voice sign-chain probe')))
+    $signUri = "$endpointRoot/codesigningaccounts/$account/certificateprofiles/${profile}:sign?api-version=2023-06-15-preview"
+    $signHeaders = @{ Authorization = "Bearer $signingToken" }
+    try {
+        $accepted = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $signUri `
+            -Headers $signHeaders -ContentType 'application/json' `
+            -Body ('{"signatureAlgorithm":"RS256","digest":"' + $probeDigest + '"}') -TimeoutSec 60
+        $operation = $null
+        foreach ($header in @('Azure-Async-Operation', 'Location')) {
+            if ($accepted.Headers[$header]) {
+                $operation = "$($accepted.Headers[$header])"
+                break
+            }
+        }
+        Write-Host "probe rest sign: HTTP $($accepted.StatusCode) accepted (operation: $operation)"
+        if ($operation) {
+            $final = 'still running after 30s'
+            for ($attempt = 0; $attempt -lt 10; $attempt++) {
+                Start-Sleep -Seconds 3
+                try {
+                    $poll = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $operation `
+                        -Headers $signHeaders -TimeoutSec 30
+                    $state = $poll.Content | ConvertFrom-Json
+                    if ($state.status -notin 'InProgress', 'Running', 'Accepted', 'Created') {
+                        $final = "$($state.status)"
+                        break
+                    }
+                } catch {
+                    $final = "poll failed ($($_.Exception.Message))"
+                    break
+                }
+            }
+            Write-Host "probe rest sign: final status: $final"
+            if ($final -eq 'Succeeded') {
+                Write-Host 'probe rest sign: the SERVICE signs for this identity, account and profile — the signtool/dlib bridge is the failing layer'
+            }
+        }
+    } catch {
+        $details = ''
+        if ($_.ErrorDetails) { $details = "$($_.ErrorDetails.Message)" }
+        $status = 'no response'
+        if ($_.Exception -is [System.Net.WebException] -and $_.Exception.Response) {
+            $status = [int]$_.Exception.Response.StatusCode
+        }
+        if ($details.Length -gt 300) { $details = $details.Substring(0, 300) }
+        Write-Warn "probe rest sign: HTTP $status at digest submission $details"
+    }
+} else {
+    Write-Warn 'probe rest sign: no codesigning token; the service-side A/B test was skipped'
+}
+
+# Endpoint and timestamp reachability. Both hosts 403 a bare unauthenticated
+# GET (Azure Application Gateway front door; measured identically from a
+# second network, so Learn's "curl http://timestamp.acs.microsoft.com → 200"
+# health check is stale). Only a transport failure is a finding here.
 $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
 if ($curl) {
     foreach ($probe in @(
@@ -281,7 +350,7 @@ if ($curl) {
         $code = & $curl.Source -s -o NUL --max-time 15 -w '%{http_code}' $probe.Url
         $ErrorActionPreference = $eap
         if ($LASTEXITCODE -eq 0) {
-            Write-Host "probe net $($probe.Name): HTTP $code"
+            Write-Host "probe net $($probe.Name): reachable (HTTP $code; 403 is the expected unauthenticated answer)"
         } else {
             Write-Warn "probe net $($probe.Name): curl exit $LASTEXITCODE (unreachable from this VM)"
         }
@@ -351,7 +420,21 @@ Write-Step "signing with Azure Trusted Signing ($profile)"
 $signArgs = @("sign", "/v", "/debug", "/fd", "SHA256",
     "/tr", "http://timestamp.acs.microsoft.com", "/td", "SHA256",
     "/dlib", $DlibPath, "/dmdf", $MetadataPath, "/d", $Description) + $resolved
-& $signtool @signArgs | Out-Host
+# The dlib's dependent DLLs resolve through the standard search order —
+# signtool's own directory, System32, the current directory, PATH — never the
+# dlib's own folder. Give the loader both hints (PATH and CWD): psign's
+# porting notes ("deploy the FULL bin\<arch> folder … the process loading the
+# dlib must find those DLLs") and field reports of a misleading error from a
+# missing companion DLL describe exactly this trap. Every path above is
+# absolute, so moving the working directory is safe.
+$dlibDir = Split-Path -Parent $DlibPath
+$env:Path = "$dlibDir;$env:Path"
+Push-Location $dlibDir
+try {
+    & $signtool @signArgs | Out-Host
+} finally {
+    Pop-Location
+}
 if ($LASTEXITCODE -ne 0) {
     # "Access is denied." from this command is opaque (the dlib returns one
     # HRESULT and signtool renders its text). With the probes above clean it is

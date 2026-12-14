@@ -145,11 +145,9 @@ proof + install test; R6 = versioned compile; R7 = P4 + publish).
   C=US` — `S=nc` is lowercase; first suspect if an install still reports a
   Publisher mismatch). Still confirm against `signtool verify /pa /v` on the
   first signed artefact before claiming P3.
-- The dlib's .NET prerequisite is ambiguous (Learn says .NET 8; the NuGet page
-  for Microsoft.ArtifactSigning.Client 1.0.151 says .NET 10). The bootstrap
-  installs .NET 8 per Learn; `sign-azure.ps1`'s sign-chain probe prints
-  `dotnet --list-runtimes` beside the dlib's machine type, so the next run
-  shows what is actually there.
+- RESOLVED (Run 3 probe) — the dlib's .NET prerequisite ambiguity is moot on
+  this fleet: `dotnet --list-runtimes` shows 3.1.32, 8.0.33, 9.0.22 and
+  10.0.16 side by side, so either prerequisite is satisfied.
 - MSI silent install, NuGet SDK extraction, the dlib load and the fresh-VM
   `windows-sign` flow are unproven until the first `v*` tag pipeline. No
   `pwsh` exists on the editing desk, so the PowerShell parse check is open too;
@@ -422,11 +420,40 @@ a fix.
   `/dmdf` metadata (both Learn-supported; the exclusion also closes
   DefaultAzureCredential silently falling through to the fleet's managed
   identity on an Azure VM), and names the 403 checklist when signtool fails.
-- Run 3 — pending. Decisive for (a) vs (b): token probes 200 + `LocalMachine\My`
-  denied ⇒ the runner account; token 200 + stores writable ⇒ the service 403
-  checklist (portal: endpoint region vs account region, Signer role at the
-  ACCOUNT resource, names byte-for-byte); token failing ⇒ fix the `AZURE_*`
-  identity variables. Still unproven after that: the makeappx/MSIX packing.
+- Run 3 — the probes ran and the branch is now narrow. Clean where it matters:
+  `probe dlib: x64`; `probe dotnet: 3.1.32 / 8.0.33 / 9.0.22 / 10.0.16` (moots
+  the Learn-.NET-8-vs-NuGet-.NET-10 gap above); every target opened for write
+  with no attribute warnings — the target-file cause is conclusively dead;
+  `probe token identity: 200` — the service principal and secret are valid.
+  Surprises: `Cert:\CurrentUser\My` refuses key creation with NTE_PERM "Access
+  denied." while `LocalMachine\My` is writable (and that text is not the
+  failure's "Access is denied.", so the crypto-denial branch (b) is weak);
+  `AADSTS500011` on the codesigning token probe was a PROBE bug — the AAD
+  resource is the global `https://codesigning.azure.net/.default`, not the
+  per-region host (fixed); `probe net …: 403` on both hosts is the
+  unauthenticated Application-Gateway front-door answer (verified identical
+  from a second network — the FAQ's "curl timestamp → 200" check is stale), so
+  reachability is proven. Outcome: same 3× `SignTool Error: Access is denied.`
+  with the identity valid and everything local eliminated, which is exactly
+  the documented 2026 service-side class: HTTP 403 at digest submission with
+  every local check passing (Q&A 6042077, 2026-10, with the dlib stack
+  `CertificateProfileRestClient.SignAsync`; siblings "403 (empty body) for all
+  identities" and "HTTP 403 Forbidden when submitting digest", 2026-09). Those
+  cases point at account/profile data-plane authorization or a
+  identity-validation↔profile association fault needing a Microsoft backend
+  investigation — 6042077 also flags MULTIPLE Completed identity validations
+  for one individual as the suspect state (open question to the user).
+- Run 4 — pending. Two branch tests in one run: (i) the REST `:sign` A/B probe
+  (POST `/codesigningaccounts/{account}/certificateprofiles/{profile}:sign`,
+  `api-version=2023-06-15-preview`, body `{"signatureAlgorithm":"RS256",
+  "digest":<base64>}`, LRO poll) — a Succeeded operation proves the service
+  signs for this identity, account and profile and the failing layer is the
+  signtool/dlib bridge (then a REST signer ships rc3 without the bridge); a
+  403 at digest submission confirms the service-side class and the move is the
+  Microsoft ticket carrying the metadata's CorrelationId (template: 6042077's
+  test matrix). (ii) the loader experiment: the dlib directory on PATH and as
+  CWD for the signtool call (the dependent-DLL search-order trap). Still
+  unproven after: makeappx/MSIX packing.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
