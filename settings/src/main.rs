@@ -65,6 +65,9 @@ fn run() -> iced::Result {
 
     // `window` replaces `window_size`, so the size is carried in the same
     // settings that add the icon.
+    // The `mut` is only needed on Linux, where the app_id is set below; other
+    // targets have nothing to write there, and an unused `mut` is a warning.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut window = iced::window::Settings {
         size: iced::Size::new(700.0, 640.0),
         icon: window_icon(),

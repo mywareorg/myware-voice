@@ -20,6 +20,9 @@
 #                      voice-windows-x64.zip + .sha256, pack and sign the MSIX.
 #                      Retrying this job reuses windows-build's artefacts, so a
 #                      signing-only re-run never recompiles.
+#   windows-sign-repair  manual only: windows-sign's body run against another
+#                      pipeline's windows-build stage, so a signing fix is
+#                      provable without a recompile. Needs SIGN_REPAIR_REF.
 #
 # CI emits the artefacts with checksums: voice-linux-x86_64.tar.gz (+ .sha256),
 # voice-windows-x64.zip (+ .sha256) and the MSIX (+ .sha256). A tag pipeline
@@ -143,6 +146,34 @@ windows-build:
     paths:
       - dist/myware-voice-*-win-x64/**/*
 
+# Shared sign-and-package body. windows-sign is the normal path; windows-sign-repair
+# reuses it against another pipeline's windows-build artefacts. Kept as a hidden job
+# so the two cannot drift: both `extends` it, and neither overrides `script`.
+.windows-sign-steps:
+  script:
+    # Signing prerequisites only: Rust and MSVC come from the build job's stage,
+    # not from a second toolchain install.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-bootstrap.ps1 -Signing
+    # The bootstrap runs in its own process, so make the SDK tools and the dlib
+    # visible to the children below through this shell's environment.
+    - |
+      $bin = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WindowsSDKBuildTools" `
+        -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '\\x64\\' } |
+        Select-Object -First 1 -ExpandProperty DirectoryName
+      if ($bin) { $env:Path = "$bin;$env:Path"; Write-Host "SDK tools: $bin" }
+      $dlib = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\MicrosoftArtifactSigningClientTools" `
+        -Filter Azure.CodeSigning.Dlib.dll -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+      if ($dlib) { $env:AZURE_CODESIGN_DLIB = $dlib.FullName; Write-Host "signing dlib: $($dlib.FullName)" }
+    # Sign the staged executables, then write the zip and its sidecar. On a tag
+    # CI_COMMIT_TAG makes signing required; on a merge request it is a no-op with
+    # one line saying the executables are unsigned.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -StageOnly
+    # Pack from the stage just signed. The MSIX is signed the same way, and its
+    # sidecar is rewritten after signing so the published hash matches the bytes.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/package-msix.ps1 -SkipBuild
+
 windows-sign:
   stage: sign
   # Sign and package the stage windows-build produced, on a fresh VM. The Client
@@ -175,6 +206,7 @@ windows-sign:
   #      the v* tag pattern: protected variables inject only on protected refs,
   #      so merge-request builds sign nothing and only main and tags get a
   #      production signature.
+  extends: .windows-sign-steps
   tags: [saas-windows-medium-amd64]
   interruptible: true
   resource_group: windows-build
@@ -185,29 +217,45 @@ windows-sign:
   needs:
     - job: windows-build
       artifacts: true
-  script:
-    # Signing prerequisites only: Rust and MSVC come from the build job's stage,
-    # not from a second toolchain install.
-    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-bootstrap.ps1 -Signing
-    # The bootstrap runs in its own process, so make the SDK tools and the dlib
-    # visible to the children below through this shell's environment.
-    - |
-      $bin = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WindowsSDKBuildTools" `
-        -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64\\' } |
-        Select-Object -First 1 -ExpandProperty DirectoryName
-      if ($bin) { $env:Path = "$bin;$env:Path"; Write-Host "SDK tools: $bin" }
-      $dlib = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\MicrosoftArtifactSigningClientTools" `
-        -Filter Azure.CodeSigning.Dlib.dll -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-      if ($dlib) { $env:AZURE_CODESIGN_DLIB = $dlib.FullName; Write-Host "signing dlib: $($dlib.FullName)" }
-    # Sign the staged executables, then write the zip and its sidecar. On a tag
-    # CI_COMMIT_TAG makes signing required; on a merge request it is a no-op with
-    # one line saying the executables are unsigned.
-    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -StageOnly
-    # Pack from the stage just signed. The MSIX is signed the same way, and its
-    # sidecar is rewritten after signing so the published hash matches the bytes.
-    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/package-msix.ps1 -SkipBuild
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - dist/*.zip
+      - dist/*.sha256
+      - dist/*.msix
+
+windows-sign-repair:
+  stage: sign
+  # Repair the SIGN chain against an EXISTING windows-build stage from another
+  # pipeline, without recompiling. windows-build costs ~43.6 minutes of Windows
+  # runner time (rc3 measurement) and windows-sign ~6.3, so a signing or
+  # packaging fix must be provable for 6 minutes rather than 50.
+  #
+  # Never runs implicitly. It is created only by a pipeline deliberately started
+  # with SIGN_REPAIR_REF set, which is also the compute-cost control:
+  #   glab ci run --ref main --variables SIGN_REPAIR_REF=v0.2.0-rc3
+  # The pipeline's own ref decides the checkout, so run it on main to use the
+  # fixed scripts, and name the ref whose stage to repair in SIGN_REPAIR_REF.
+  # GitLab supports CI/CD variables in needs:project, ref included
+  # (doc/ci/yaml, needs:project: "Support CI/CD variables in project, job, and
+  # ref"), so the ref is not hardcoded here.
+  #
+  # Signing policy is windows-sign's, unchanged: all six AZURE_* variables or
+  # none, on Azure Trusted Signing, with no local certificate anywhere.
+  extends: .windows-sign-steps
+  tags: [saas-windows-medium-amd64]
+  interruptible: true
+  resource_group: windows-build
+  rules:
+    - if: $SIGN_REPAIR_REF
+  needs:
+    - project: mywareorg/myware-voice
+      job: windows-build
+      ref: $SIGN_REPAIR_REF
+      artifacts: true
+  before_script:
+    - echo "repairing the windows-build stage of $SIGN_REPAIR_REF with the scripts in $CI_COMMIT_REF_NAME@$CI_COMMIT_SHORT_SHA"
   artifacts:
     when: always
     expire_in: 1 week
