@@ -88,7 +88,17 @@ if (-not $signtool) { throw "signtool.exe not found. Install the Windows 10/11 S
 # attempt can be re-packaged on a VM without the Client Tools.
 $unsigned = @()
 foreach ($file in $resolved) {
+    # An unsigned file is the expected case here (windows-build stages -NoSign),
+    # and signtool answers it with "No signature found." on stderr and a non-zero
+    # exit. Windows PowerShell 5.1 wraps redirected native stderr (`2>$null`) into
+    # ErrorRecords, and with $ErrorActionPreference = 'Stop' the first one is
+    # terminating: that aborted rc3's windows-sign job before the sign step ran.
+    # Localize 'Continue' around the call so the exit code is the only signal this
+    # loop reads.
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     & $signtool verify /pa $file 2>$null | Out-Null
+    $ErrorActionPreference = $eap
     if ($LASTEXITCODE -ne 0) { $unsigned += $file }
 }
 if ($unsigned.Count -eq 0) {
