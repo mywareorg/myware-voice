@@ -2,3 +2,7 @@ target/
 vendor/
 myware-voice-error.log
 dist/
+
+# local gate evidence: kept on disk, never shipped (history: dd71d4e, 73ace36)
+windows-gate.txt
+doctor-output.txt
