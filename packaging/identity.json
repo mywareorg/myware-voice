@@ -1,7 +1,7 @@
 {
   "_comment": "For sideloading, not the Store. The Store would supply these. Publisher must match the signing certificate's subject exactly or the install is refused: with Azure Trusted Signing the subject comes from the certificate profile, so verify publisher against `signtool verify /pa /v` on a signed artefact before a release.",
   "packageName": "SeanWu.MyWareVoice",
-  "publisher": "CN=MyWare Voice Test",
+  "publisher": "CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc, C=US",
   "publisherDisplayName": "Sean Wu",
   "displayName": "MyWare Voice",
   "description": "Push-to-talk dictation. Local-only, no accounts, no telemetry.",
