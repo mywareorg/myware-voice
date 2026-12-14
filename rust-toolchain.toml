@@ -1,0 +1,7 @@
+# Mirrors the toolchain CI installs: `scripts/ci-windows-bootstrap.ps1` runs
+# `rustup-init --profile minimal --default-toolchain stable`, and the Linux job
+# uses `rust:1-bookworm` (the floating 1.x image). "stable" is therefore the
+# matching floor for both. A hard pin to a numbered release would also have to
+# change that script and the Linux image, which no script today records.
+[toolchain]
+channel = "stable"
