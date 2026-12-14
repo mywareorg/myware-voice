@@ -159,6 +159,14 @@ Push-Location $root
 try {
     # --- toolchain ---------------------------------------------------------
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        # rustup's install path is not on PATH until the terminal is reopened;
+        # look there before declaring the toolchain absent.
+        $rustupCargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+        if (Test-Path -LiteralPath $rustupCargo) {
+            $env:Path = "$(Split-Path -Parent $rustupCargo);$env:Path"
+        }
+    }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         throw 'cargo not found. Install Rust from https://rustup.rs, then reopen the terminal.'
     }
 
