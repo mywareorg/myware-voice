@@ -321,30 +321,14 @@ windows-sign-repair:
     - |
       $ref = if ($env:SIGN_REPAIR_REF) { $env:SIGN_REPAIR_REF } else { 'unspecified' }
       Write-Host "repairing windows-build job $env:SIGN_REPAIR_JOB_ID (ref: $ref) with the scripts in $env:CI_COMMIT_REF_NAME@$env:CI_COMMIT_SHORT_SHA"
-    # Fetch and unpack that job's stage before the shared sign steps run. The
-    # curl guard is fetch-sherpa.ps1's: Windows PowerShell 5.1 wraps redirected
-    # native stderr into ErrorRecords, and with $ErrorActionPreference = 'Stop'
-    # the first one is terminating, so localize 'Continue' and treat the exit
-    # code as data.
-    - |
-      $url = "$env:CI_API_V4_URL/projects/$env:CI_PROJECT_ID/jobs/$env:SIGN_REPAIR_JOB_ID/artifacts"
-      $zip = Join-Path $env:CI_PROJECT_DIR 'stage.zip'
-      Write-Host "fetching $url"
-      $eap = $ErrorActionPreference
-      $ErrorActionPreference = 'Continue'
-      & curl.exe -fsSL --retry 3 -o $zip $url
-      $ErrorActionPreference = $eap
-      if ($LASTEXITCODE -ne 0) {
-          throw "fetching the artifacts of windows-build job $($env:SIGN_REPAIR_JOB_ID) failed with curl exit code $LASTEXITCODE ($url)"
-      }
-      Expand-Archive -LiteralPath $zip -DestinationPath $env:CI_PROJECT_DIR -Force
-      $stage = Join-Path $env:CI_PROJECT_DIR 'dist\myware-voice-0.2.0-win-x64'
-      if (-not (Test-Path -LiteralPath $stage -PathType Container)) {
-          $found = @(Get-ChildItem -LiteralPath (Join-Path $env:CI_PROJECT_DIR 'dist') -ErrorAction SilentlyContinue |
-              Select-Object -ExpandProperty Name) -join ', '
-          throw "no dist\myware-voice-0.2.0-win-x64 after extracting job $($env:SIGN_REPAIR_JOB_ID); dist contains: $found"
-      }
-      Write-Host "stage: $stage"
+    # Fetch and unpack that job's stage before the shared sign steps run. A
+    # script, not an inline block (0003, Run 4 attempt 1): the hosted runner's
+    # PowerShell wrapper swallowed this block's `throw` and the job ran on
+    # without a stage, while a `-File` script's exit code fails the job
+    # immediately. The script also refuses a job id that is not digits only —
+    # a pasted `18966535354,` produced `.../jobs/18966535354,/artifacts` and an
+    # API 400.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-sign-repair-fetch.ps1
   artifacts:
     when: always
     expire_in: 1 week

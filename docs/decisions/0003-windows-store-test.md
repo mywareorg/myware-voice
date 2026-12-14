@@ -470,6 +470,19 @@ a fix.
   subject identical; a fresh profile resource forces a fresh binding record)
   → check the subject preview byte-for-byte → repoint `AZURE_CODESIGN_PROFILE`
   → Run 4.
+- Run 4, attempt 1 (2026-12-14) — died in the FETCH, before any probe: the
+  `sign_repair_job_id` input arrived as `18966535354,` (trailing comma pasted
+  from a comma-separated instruction) → `.../jobs/18966535354,/artifacts` →
+  API 400 → curl exit 22 → no stage. No signing evidence either way.
+  MEASURED runner behaviour, new: the before_script block's `throw` did NOT
+  stop the job — the inline `- |` failure printed and the run CONTINUED into
+  the script steps (bootstrap and the Client Tools MSI install ran on), and
+  only `build-windows.ps1 -StageOnly`'s non-zero exit code — a `-File` script
+  — stopped it. Rule for this fleet: an inline block's `throw` does not
+  reliably fail the job; fatal inline logic must live in a `-File` script.
+  Fixes: `scripts/ci-sign-repair-fetch.ps1` (digits-only guard naming the
+  got-value, fetch, stage check) replaces the inline fetch block in
+  `.gitlab-ci.yml`.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
