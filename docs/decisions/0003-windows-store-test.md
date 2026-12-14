@@ -98,36 +98,28 @@ merge request is the gate and a tag is the release"). Flagged: if the gate must
 remain the merge request itself, the fixes continue on `ci/windows-smoke`
 instead and main waits for that merge.
 
-## Phases (definition of done)
+## Phases (current plan — reshaped 2026-12-14)
 
-1. **P1 — Signing path and variable triage** — the six `AZURE_*` variables'
-   location and flags confirmed, Azure Trusted Signing provisioning status
-   known, and the route to the store artefact chosen: production-signed tag
-   build, test-cert QA build first, or both in that order.
-2. **P2 — Signing green in CI** — one CI run produces the exes and the MSIX with
-   `signtool verify` passing on the intended certificate: the test-cert fallback
-   made to work or deliberately dropped (dropping it amends 0002 decision 3) and,
-   on a protected ref, Azure Trusted Signing. CI bootstrap lands on main first
-   (see "Where work lands").
-3. **P3 — MSIX installs on a clean Windows machine** — `dist/*.msix` + sidecar
-   upload as artefacts and the package installs and runs on a clean Windows box;
-   `myware-voice doctor` clean; the free version usable.
-4. **P4 — Store user-flow test** — the goal quote satisfied end to end: download
-   from the store, install, run the free version, activate with an
-   admin-generated key. Purchased keys are out of scope for this round. First
-   sub-step (the 2026-12-14 request quoted verbatim above): the store's Windows
-   download surface serves the signed MSIX — links, `releases.json` name +
-   sha256 entries, `publish-release.mjs` artefact list, worker redeploy, and
-   `apps.voice.version` bumped for "Check for updates".
-5. **P5 — Pipeline efficiency** — a commit that changes no build input runs no
-   22-minute build (docs-only commits already skip both jobs via
-   `rules: changes:` and the `build-changes` list), and a signing-only re-run
-   signs and packages the existing build without recompiling: `windows-build`
-   artefacts (including the staged dir, which the artefact list lacks today)
-   consumed by a separately retry-able sign/package step. Exact meaning of the
-   efficiency wording is confirmation-pending per the contract section.
+1. **R1 — Contract record** — the release-process contract in 0002 and this
+   plan (this commit).
+2. **R2 — KPG close-out** — licensing.md rotation/pair-check/new-app section in
+   myware-store + the scribe AGENTS test-trap note + this record.
+3. **R3 — Local Linux gate** — release build + full suite + `doctor`, zero
+   GitLab cost.
+4. **R4 — Local Windows gate** — on the user's box: `scripts/build-windows.ps1
+   -NoSign` (build + full tests), then `doctor` + one dictation round-trip
+   where possible.
+5. **R5 — Rehearsal + install test on rc3's signed artefacts** — the
+   `windows-sign` log (Client Tools install, dlib load, `signtool verify` on 3
+   exes + MSIX, publisher `CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc, C=US`
+   vs the fixed `identity.json`); then MSIX install + free run on the clean
+   box.
+6. **R6 — Versioned compile v0.2.0 post-gate** — ONE pipeline (~40 compute
+   min).
+7. **R7 — P4 licence-key test + store publish chain** — releases.json digests →
+   publish-release.mjs → npm run deploy → smoke.
 
-Current phase: **P1**.
+Current phase: **R2** (R1 lands with this commit).
 
 ## Progress
 
@@ -285,6 +277,28 @@ Conclusion: the deployed `LICENCE_PRIVATE_KEY` IS the private half of
 `11a1ac63…` (Ed25519 unforgeability). Cost: one spent key use + one $0
 order/entitlement row; the private key was never handled by anyone.
 
+### KPG cross-repo record — "ensure this applies to all repositories" (2026-12-14)
+
+The campaign's cross-repo keypin work. The driving quote lives in
+myware-store/docs/licensing.md (reference there, not duplicated here).
+
+- Scribe bakes the byte-identical key:
+  `myware-scribe/core/src/license.rs:41-42` `LICENCE_PUBKEY_DEFAULT`; override
+  `MYWARE_SCRIBE_LICENCE_PUBKEY` at `:76-82`, blank = const panic. Measured
+  2026-12-14 — no divergence anywhere. Four in-repo copies exist:
+  `core/src/license.rs:42` (authority), `scripts/build-windows.ps1:507`
+  (log-only), `scripts/build-linux.sh:38`, `.gitlab-ci.yml:111`.
+- Gap closed by literal key-pin tests:
+  - `myware-voice/src/licence.rs:399-410` (commit `4592a9a`,
+    `the_default_key_is_the_one_published_in_the_store_contract`).
+  - the `myware-scribe` twin (commit `0678545` on `dev`, unmerged — merging
+    needs user approval per its AGENTS.md).
+  - `myware-store/test/licence-shipping-key.test.ts` +
+    `scripts/licence-verify.mjs` (commit `d57260d`, unpushed).
+- Validation trap: in myware-scribe, `cargo test <filter>` false-passes because
+  `default-members = ["gui"]` (0 tests run, exit 0) — always pass
+  `-p myware-scribe-core`.
+
 ### rc-tag timeline
 
 - v0.2.0-rc1 → signing-preflight FAILED in 8 s; all six `AZURE_*` unset
@@ -323,3 +337,11 @@ consumed after the monthly quota. Group mywareorg measured:
 `shared_runners_minutes_limit` 400, `extra_shared_runners_minutes_limit` 1000.
 December spend so far ≈90 of 400 including the zombie (estimate). Usage UI
 (token can't read it): https://gitlab.com/groups/mywareorg/-/usage_quotas.
+
+One fix→tag→build loop ≈ 38–40 compute minutes (≈22 min Windows compile + ≈4
+min sign + ≈12 min Linux) ≈ 10% of the 400-minute monthly quota.
+`signing-preflight` fails in a stage before `build`, which skips BOTH builds
+(measured on rc1: `linux-build` + `windows-build` `skipped`, total cost 16 s), so
+config-mistake tags are cheap. The rc2 zombie cancel wasted ≈22 min (already
+recorded above). Q3 ("it is urgent we don't do this") is the driver for the
+R-phase local gate: runners see one versioned compile, not iteration.

@@ -200,3 +200,36 @@ presence on a protected ref also proves the `v*` tag pattern is protected.
 Signing is idempotent (`signtool verify /pa` before signing), and
 `ci-windows-bootstrap.ps1 -Signing` installs the Windows SDK Build Tools and the
 Artifact Signing Client Tools per run.
+
+## Amendment — 2026-12-14: no pipeline iteration — local pre-version gate, versioned compile once
+
+Later wording, verbatim (the release-process contract):
+
+> We need to pause and think about this, because we still need to compile and test the code for windows when we are iterating. this should involve building on a windows machine manually as an intermediate step. Then only once that compilation has been successful do we do a versioned compile in our pipeline.  The same should go for linux builds
+
+> I want all signing to be done on gitlab.  Only "pre version compilation" should exist on a local machine
+
+> Things are going to get expensive on our runners if we are constantly recompiling. it is urgent we don't do this!
+
+**Derived policy.**
+
+1. Iteration compiles happen ONLY as manual local "pre version compilation" on a
+   Windows machine, and likewise on Linux — runners never see iteration.
+2. The gate before any versioned pipeline compile = a local build + the full
+   test suite + basic smoke (`doctor` + one dictation round-trip where
+   possible), all green.
+3. A versioned pipeline compile happens once per version, post-gate, with every
+   fix batched (the anti-churn rule for Q3): a Windows compile happens only when
+   the shipped binary must change, and then exactly once.
+4. ALL signing stays on GitLab (`windows-sign` + Azure Trusted Signing); local
+   machines never sign, no local certs. Sign-only job retries stay cheap via
+   the build/sign split.
+
+**v0.2.0-rc3 disposition (user decision).** rc3 is REHEARSAL + install-test
+material: its signed artefacts prove the Azure signing chain end-to-end and
+serve the clean-machine install test. The real v0.2.0 versioned compile is
+minted only after the local gates pass.
+
+**Retired by this amendment.** Shipping rc3 as the final release without a
+post-gate build (rejected — rc3 was versioned without a prior local success),
+and any local-repackage-with-signing variant (rejected by Q2).
