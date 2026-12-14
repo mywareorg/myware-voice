@@ -114,12 +114,13 @@ instead and main waits for that merge.
    exes + MSIX, publisher `CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc, C=US`
    vs the fixed `identity.json`); then MSIX install + free run on the clean
    box.
-6. **R6 — Versioned compile v0.2.0 post-gate** — ONE pipeline (~40 compute
+6. **R6 — Versioned compile v0.2.0 post-gate** — ONE pipeline (~65 compute
    min).
 7. **R7 — P4 licence-key test + store publish chain** — releases.json digests →
    publish-release.mjs → npm run deploy → smoke.
 
-Current phase: **R2** (R1 lands with this commit).
+Current phase: **R5 in progress** (R1–R4 closed; R5 = repair-run sign-chain
+proof + install test; R6 = versioned compile; R7 = P4 + publish).
 
 ## Progress
 
@@ -319,6 +320,15 @@ myware-store/docs/licensing.md (reference there, not duplicated here).
   mismatch).
 - v0.2.0-rc3 minted on `bd2f9d3` → pipeline 3198249403, queued on the shared
   `windows-build` resource_group behind rc2.
+- v0.2.0-rc3 run (pipeline 3198249403, tag @ `bd2f9d3`): signing-preflight 12 s
+  green; windows-build **success 43.6 min** (release compile 19m34s, 20 artefact
+  files staged, "signing skipped (-NoSign)"); linux-build success 15.0 min;
+  windows-sign **FAILED 6.3 min** at `scripts/sign-azure.ps1:91` — the idempotence
+  guard ran `signtool verify /pa` on the UNSIGNED stage; signtool's expected
+  "SignTool Error: No signature found." on stderr was wrapped into a terminating
+  `NativeCommandError` by Windows PowerShell 5.1 (redirected native stderr +
+  `$ErrorActionPreference='Stop'`) and aborted before Azure was contacted. Fix
+  `af955fe` (localized `Continue` around native calls across 7 scripts).
 
 ### Zombie-cancel quirk (ops note)
 
@@ -338,10 +348,67 @@ consumed after the monthly quota. Group mywareorg measured:
 December spend so far ≈90 of 400 including the zombie (estimate). Usage UI
 (token can't read it): https://gitlab.com/groups/mywareorg/-/usage_quotas.
 
-One fix→tag→build loop ≈ 38–40 compute minutes (≈22 min Windows compile + ≈4
-min sign + ≈12 min Linux) ≈ 10% of the 400-minute monthly quota.
-`signing-preflight` fails in a stage before `build`, which skips BOTH builds
-(measured on rc1: `linux-build` + `windows-build` `skipped`, total cost 16 s), so
-config-mistake tags are cheap. The rc2 zombie cancel wasted ≈22 min (already
-recorded above). Q3 ("it is urgent we don't do this") is the driver for the
+CORRECTION (supersedes the "38–40 min" figure above, which measured only the
+compile): one full tag attempt ≈ **65 compute minutes** (0.2 preflight + 43.6
+windows-build + 15.0 linux-build + 6.3 windows-sign) ≈ **16% of the 400-minute
+monthly quota**. `signing-preflight` fails in a stage before `build`, which skips
+BOTH builds (measured on rc1: `linux-build` + `windows-build` `skipped`, total
+cost 16 s), so config-mistake tags are cheap. The rc2 zombie cancel wasted ≈22
+min (already recorded above). Local-first iteration is the cost control: the
+Surface compiles the release in 6m19s for zero GitLab minutes; the repair-loop
+iteration ≈ 6.3 min. Q3 ("it is urgent we don't do this") is the driver for the
 R-phase local gate: runners see one versioned compile, not iteration.
+
+### R4 — local Windows gate (2026-12-14, user's Surface)
+
+Tree at `2a3e9dc`; evidence committed as `dd71d4e` + `73ace36`. Tests 7/7
+`test result: ok` — 98+1+14+3 = **116 passed, 0 failed, 3 ignored**
+(model-gated), exact CI-Windows parity. Debug 3m30s + **release 6m19s**.
+`doctor` green (sherpa DLL staged beside exe, WASAPI, licence free,
+`cue player built in (PlaySoundW)`). Residual: the dictation round-trip awaits
+`myware-voice model download` (~640 MB).
+
+### windows-sign repair job (the standing mechanism — all signing stays on GitLab)
+
+Signs an EXISTING `windows-build` stage without recompiling. Designed after
+measuring the walls: `needs:project` is **Tier: Premium, Ultimate**
+(docs.gitlab.com/ci/yaml) and mywareorg is Free (`shared_runners_minutes_limit
+400`); anonymous ref-name artefact fetch
+(`/jobs/artifacts/<ref>/download?job=`) returns **404**; cross-pipeline fetch
+with `CI_JOB_TOKEN` is Premium-only; the **per-job-id** endpoint
+(`/jobs/<id>/artifacts`) is anonymous and proven (job 18966535354 → 302→200,
+15,902,259 bytes, 20 entries). Gated on **pipeline inputs** (`spec:inputs`:
+`sign_repair_job_id`, `sign_repair_ref`) because the Run-pipeline form on
+GitLab.com 19.x exposes Inputs, not free variables — a variable-gated job
+produced "Pipeline cannot be run. The resulting pipeline would have been
+empty". Commits: `c797b88` (job + PS trap fixes), `0828b89` (job-id fetch),
+`fd86950` (spec:inputs gate). Trigger: Run pipeline on `main` with the two
+inputs (~6 min); a job Retry re-runs the OLD SHA — always a new pipeline after
+a fix.
+
+### Repair iterations (the cheap loop working as designed, ≈6.3 min each incl. ~3.5 min VM spin)
+
+- Run 1 — mechanism proven (inputs ✓, fetch ✓, "signing prerequisites ready" ✓:
+  SDK signtool, .NET 8 (resolving the earlier .NET 8-vs-10 ambiguity), Client
+  Tools MSI, dlib located) then died at `sign-azure.ps1:166`: the dlib metadata
+  template
+  `{"Endpoint":"{0}","CodeSigningAccountName":"{1}","CertificateProfileName":"{2}"}`
+  used as a `-f` composite format string — unescaped outer braces →
+  `FormatError` every run (previously unreachable). Fix `44ce90e` (doubled
+  `{{`/`}}`, byte-identical output to the `/dmdf` metadata file).
+- Run 2 — pending. Remaining unproven: the actual Azure signing call +
+  makeappx/MSIX packing.
+
+### PowerShell 5.1 native-stderr trap class (hit three times today)
+
+Same root each time — redirected native stderr wrapped into ErrorRecords +
+`Stop`: `fetch-sherpa.ps1` curl (local run), `sign-azure.ps1` verify (rc3), and a
+benign noise variant (curl progress meter wrapped at the outer wrapper during
+R4). All fixed in `af955fe` + `44ce90e`. Lesson: never redirect a native
+command's stderr in a `Stop` scope without localizing `Continue`.
+
+### Housekeeping pending user decision
+
+The two UTF-16 gate logs (`windows-gate.txt`, `doctor-output.txt`) are tracked at
+the repo root — keep as record or untrack. `myware-scribe` `dev` holds the
+key-pin + AGENTS trap commits awaiting merge approval.

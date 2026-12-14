@@ -233,3 +233,11 @@ minted only after the local gates pass.
 **Retired by this amendment.** Shipping rc3 as the final release without a
 post-gate build (rejected — rc3 was versioned without a prior local success),
 and any local-repackage-with-signing variant (rejected by Q2).
+
+**Sign-repair mechanism (2026-12-14).** The build/sign split's sign-only retry
+is extended by a `windows-sign` repair job that re-signs an EXISTING build stage
+with no recompile, fetched by job id (the anonymous `/jobs/<id>/artifacts`
+endpoint — `needs:project` and ref-name fetches are Premium-only and mywareorg
+is Free), gated on pipeline inputs (`sign_repair_job_id`/`sign_repair_ref`).
+This keeps Q2's "all signing on GitLab" intact while a fix loop costs ≈6.3 min
+instead of a ~65 min tag rebuild (see 0003 "Compute-minutes note").
