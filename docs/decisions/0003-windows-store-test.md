@@ -454,6 +454,22 @@ a fix.
   test matrix). (ii) the loader experiment: the dlib directory on PATH and as
   CWD for the signtool call (the dependent-DLL search-order trap). Still
   unproven after: makeappx/MSIX packing.
+- Profile facts (2026-12-14, portal blade of `mywaresigning-public`): subject
+  `CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc, C=US` — byte-for-byte the
+  `packaging/identity.json` publisher, so the pin stands; bound identity
+  validation `696011ee-8c2d-4209-a4be-c0d3908a11d2`; publisher-id EKU suffix
+  `1.3.6.1.4.1.311.97.19161068.654438402.763689764.469646433`; 3 Active
+  certificate versions with the rest Expired (3-day certs, normal rollover).
+  Two **Completed** identity validations exist in the subscription — 6042077's
+  suspect state. The Basic tier caps ONE certificate profile PER TYPE per
+  account ("You have reached maximum limit of certificate profiles of selected
+  type in this account" on create; Premium upsell in the error), and Q&A
+  6023328 reports the counter sticking even at an empty list. Re-binding
+  therefore means delete-then-create. Sequence: delete `mywaresigning-public`
+  → recreate Public Trust bound to `696011ee-…` (same validation keeps the
+  subject identical; a fresh profile resource forces a fresh binding record)
+  → check the subject preview byte-for-byte → repoint `AZURE_CODESIGN_PROFILE`
+  → Run 4.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
