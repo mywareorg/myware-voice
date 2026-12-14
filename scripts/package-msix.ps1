@@ -7,28 +7,30 @@
   The whole pipeline, in the order the pieces depend on each other:
 
     1. build-windows.ps1 stages the executables, the sherpa runtime and the VC
-       runtime into dist\myware-voice-<version>-win-x64
-    2. make-test-cert.ps1 creates (or reuses) a self-signed code-signing
-       certificate whose subject matches packaging\identity.json
-    3. make-msix.ps1 lays out the package, indexes the assets, packs it, verifies
-       the contents and signs it with that certificate
+       runtime into dist\myware-voice-<version>-win-x64 (or restores that stage
+       from the windows-build CI artefacts, with -SkipBuild)
+    2. make-msix.ps1 lays out the package, indexes the assets, packs it and
+       verifies the contents
+    3. when the six Azure Trusted Signing variables listed in sign-azure.ps1 are
+       in the environment (a protected tag pipeline has them; a workstation
+       usually does not), sign-azure.ps1 signs the packed package and the
+       sidecar is rewritten. Otherwise the package stays unsigned, or is signed
+       with a -PfxPath the caller already has.
 
-  The result installs with `Add-AppxPackage` on this machine, because the
-  certificate is trusted for this user. It will not install anywhere else unless
-  that machine trusts the same certificate: a sideloaded package is a
-  self-signed one, not a Store one.
-
-  When the six Azure Trusted Signing variables listed in sign-azure.ps1 are in
-  the environment (the CI runner has them; a workstation usually does not),
-  step 3 packs unsigned and sign-azure.ps1 signs instead, and no self-signed
-  certificate is created. Anything short of all six falls back to what is
-  described above.
+  There is no self-signed-certificate fallback: creating a key container is
+  denied under the hosted runner's service account (NTE_PERM), so an unsigned
+  package is the honest merge-request smoke. It will not install with
+  Add-AppxPackage, and the script says so loudly.
 
 .PARAMETER Install
   Install the package and start the app when packing finishes.
 
 .PARAMETER SkipBuild
   Reuse the existing dist folder instead of rebuilding.
+
+.PARAMETER RequireSignature
+  Fail instead of producing an unsigned package. A tag pipeline sets this by
+  implication: a tag is the release.
 
 .EXAMPLE
   .\scripts\package-msix.ps1
@@ -44,6 +46,7 @@ param(
     [switch]$Install,
     [switch]$SkipBuild,
     [switch]$NoCertificate,
+    [switch]$RequireSignature,
     [string]$Password = "myware-voice-test",
     [string]$PfxPath = "dist\myware-voice-test.pfx"
 )
@@ -80,9 +83,7 @@ $msix = Join-Path $OutDir "voice-windows-x64.msix"
 # Azure Trusted Signing (Artifact Signing) is opt-in through CI variables: a
 # runner either has a service principal and a signing account or it does not, and
 # the same script has to serve both. All six must be present, because a partial
-# set would sign with whatever identity the machine happened to have. A missing
-# variable is not an error: the self-signed path below is today's behaviour and
-# stays that way, with one line saying so.
+# set would sign with whatever identity the machine happened to have.
 $azureVars = @(
     "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
     "AZURE_CODESIGN_ENDPOINT", "AZURE_CODESIGN_ACCOUNT", "AZURE_CODESIGN_PROFILE"
@@ -91,14 +92,16 @@ $azureMissing = @($azureVars | Where-Object {
         [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($_, "Process"))
     })
 $azureSigning = (-not $NoCertificate) -and $azureMissing.Count -eq 0
+# A tag is the release (docs/decisions/0002-windows-release.md): it may not ship
+# an unsigned package. Merge requests and local runs may, as a packaging smoke.
+$signatureRequired = $RequireSignature -or ((-not $NoCertificate) -and [bool]$env:CI_COMMIT_TAG)
 
 if ($NoCertificate) {
     Write-Step "packing without a certificate"
     & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir -NoCertificate
 } elseif ($azureSigning) {
     Write-Step "packing unsigned, for Azure Trusted Signing"
-    # Pack first, sign after: make-msix.ps1's signer only knows local .pfx files,
-    # and leaving that script untouched is what keeps the fallback path unchanged.
+    # Pack first, sign after: make-msix.ps1's signer only knows local .pfx files.
     & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir -NoCertificate
     & (Join-Path $PSScriptRoot "sign-azure.ps1") -Files $msix -Description "myware-voice $version"
     # make-msix.ps1 hashed the package before a signature existed, so its sidecar
@@ -106,17 +109,16 @@ if ($NoCertificate) {
     # gets a mismatch.
     $hash = (Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $msix -Leaf)" | Set-Content -Path "$msix.sha256" -Encoding ASCII
-} else {
-    Write-Host "Azure Trusted Signing not configured: the artefact carries the self-signed signature." -ForegroundColor Yellow
-
-    if (-not (Test-Path -LiteralPath $PfxPath)) {
-        Write-Step "creating the self-signed certificate"
-        & (Join-Path $PSScriptRoot "make-test-cert.ps1") -PfxPath $PfxPath -Password $Password
-    }
-
-    Write-Step "packing and signing"
+} elseif (Test-Path -LiteralPath $PfxPath) {
+    Write-Step "packing and signing with $PfxPath"
     & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir `
         -PfxPath $PfxPath -Password $Password
+} else {
+    if ($signatureRequired) {
+        throw "signing is required but Azure Trusted Signing is not configured (missing: $($azureMissing -join ', ')) and no certificate exists at $PfxPath"
+    }
+    Write-Warn "UNSIGNED MSIX: no Azure Trusted Signing variables and no certificate at $PfxPath; this package is a packaging smoke and will not install"
+    & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir -NoCertificate
 }
 
 if ($Install) {

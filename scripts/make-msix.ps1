@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Pack a staged Windows build into an MSIX and sign it with a test certificate.
+  Pack a staged Windows build into an MSIX and optionally sign it with a certificate.
 
 .DESCRIPTION
   build-windows.ps1 stages a folder of executables and DLLs; this turns that

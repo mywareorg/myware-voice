@@ -18,11 +18,19 @@
 # MYWARE_VOICE_LICENCE_PUBKEY as an override. The build prints which one it baked
 # and checks the exe carries it; only the public half exists here to print.
 #
+# CI splits the work this script does into two jobs: windows-build compiles and
+# stages (`-NoSign -NoZip`), then windows-sign re-signs and packages the restored
+# stage (`-StageOnly`). A retried sign job therefore never recompiles. On a tag a
+# signature is required (CI_COMMIT_TAG is set); elsewhere it is opt-in through
+# the six AZURE_* variables, exactly as before.
+#
 # Usage:
 #   .\scripts\build-windows.ps1
 #   .\scripts\build-windows.ps1 -SkipTests
 #   .\scripts\build-windows.ps1 -Dev -NoZip
 #   .\scripts\build-windows.ps1 -WithModel
+#   .\scripts\build-windows.ps1 -NoSign -NoZip
+#   .\scripts\build-windows.ps1 -StageOnly
 #
 # Output:
 #   dist\voice-windows-x64.zip
@@ -32,7 +40,10 @@ param(
     [switch]$Dev,
     [switch]$SkipTests,
     [switch]$WithModel,
-    [switch]$NoZip
+    [switch]$NoZip,
+    [switch]$NoSign,
+    [switch]$StageOnly,
+    [switch]$RequireSigning
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +52,13 @@ $ErrorActionPreference = 'Stop'
 # so changing this line changes what the download page must link to; it is
 # deliberately the only place the name is spelled. The version is not in it.
 $package = 'voice-windows-x64'
+
+# All six or none: a half-configured account would sign with whatever identity
+# the runner happened to have, which is worse than refusing.
+$azureRequired = @(
+    'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET',
+    'AZURE_CODESIGN_ENDPOINT', 'AZURE_CODESIGN_ACCOUNT', 'AZURE_CODESIGN_PROFILE'
+)
 
 # --- Visual Studio environment ------------------------------------------------
 #
@@ -154,10 +172,27 @@ function Copy-VcRuntime {
     return ($copied -gt 0)
 }
 
-$root = Split-Path $PSScriptRoot -Parent
-Push-Location $root
-try {
-    # --- toolchain ---------------------------------------------------------
+function Get-ReleaseVersion {
+    param([Parameter(Mandatory = $true)][string]$Root)
+
+    $manifest = Get-Content -Path (Join-Path $Root 'Cargo.toml') -Raw
+    if ($manifest -notmatch '(?m)^version = "([^"]+)"') {
+        throw 'cannot read the version from Cargo.toml'
+    }
+    return $Matches[1]
+}
+
+# Compile and check the licence key. The stage is written by Stage-Release so
+# -StageOnly can skip this half and still sign and zip an artefact restored from
+# CI.
+function Invoke-Build {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [switch]$Dev,
+        [switch]$SkipTests,
+        [switch]$WithModel
+    )
+
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         # rustup's install path is not on PATH until the terminal is reopened;
         # look there before declaring the toolchain absent.
@@ -188,16 +223,16 @@ try {
     }
 
     # --- native runtime ----------------------------------------------------
-    $sherpaDll = Join-Path $root 'vendor\sherpa\lib\sherpa-onnx-c-api.dll'
+    $sherpaDll = Join-Path $Root 'vendor\sherpa\lib\sherpa-onnx-c-api.dll'
     if (-not (Test-Path -LiteralPath $sherpaDll)) {
         Write-Host 'fetching the sherpa-onnx runtime'
-        & (Join-Path $PSScriptRoot 'fetch-sherpa.ps1')
+        & (Join-Path $Root 'scripts\fetch-sherpa.ps1') | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'fetch-sherpa.ps1 failed' }
     }
 
     if ($WithModel) {
         Write-Host 'fetching the speech model (640 MB)'
-        & (Join-Path $PSScriptRoot 'fetch-model.ps1')
+        & (Join-Path $Root 'scripts\fetch-model.ps1') | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'fetch-model.ps1 failed' }
     }
 
@@ -207,7 +242,7 @@ try {
     # baked in unless MYWARE_VOICE_LICENCE_PUBKEY overrides it. A release build
     # says which one it used: the key ends up inside the exe, and two downloads
     # cannot be told apart by looking at them. Only the public half is printed.
-    $licenceLine = Select-String -Path (Join-Path $root 'src\licence.rs') `
+    $licenceLine = Select-String -Path (Join-Path $Root 'src\licence.rs') `
         -Pattern '^pub const LICENCE_PUBKEY_DEFAULT' -Context 0, 3 |
         Select-Object -First 1
     $licenceMatch = if ($licenceLine) {
@@ -238,89 +273,141 @@ try {
 
     if (-not $SkipTests) {
         Write-Host 'running tests'
-        & cargo test --workspace
+        & cargo test --workspace | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
     }
 
     Write-Host "building ($cargoProfile)"
     if ($Dev) {
-        & cargo build --workspace
+        & cargo build --workspace | Out-Host
     } else {
-        & cargo build --workspace --release
+        & cargo build --workspace --release | Out-Host
     }
     if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
     # The key is a string constant, so it is literally in the exe. Checked rather
     # than assumed: a build that silently dropped it is the bug this replaces,
     # and it is invisible from the outside.
-    $builtExe = Join-Path $root "target\$outDir\myware-voice.exe"
+    $builtExe = Join-Path $Root "target\$outDir\myware-voice.exe"
     $builtText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($builtExe))
     if (-not $builtText.Contains($licenceKey)) {
         throw "the built myware-voice.exe does not contain licence key $($licencePrefix)..., so the build did not bake it"
     }
 
-    # --- stage -------------------------------------------------------------
-    $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
-    $stage = Join-Path $root "dist\myware-voice-$version-win-x64"
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    return [pscustomobject]@{ VsPath = $vsPath; OutDir = $outDir }
+}
 
-    $bin = Join-Path $root "target\$outDir"
+function Stage-Release {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Stage,
+        [Parameter(Mandatory = $true)][string]$OutDir,
+        [string]$VsPath
+    )
+
+    if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+
+    $bin = Join-Path $Root "target\$OutDir"
     foreach ($name in @('myware-voice.exe', 'myware-voice-daemon.exe', 'myware-voice-settings.exe')) {
         $from = Join-Path $bin $name
         if (-not (Test-Path -LiteralPath $from)) { throw "expected $from after the build" }
-        Copy-Item -LiteralPath $from -Destination $stage
+        Copy-Item -LiteralPath $from -Destination $Stage
     }
     foreach ($name in @('sherpa-onnx-c-api.dll', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll')) {
-        $from = Join-Path $root "vendor\sherpa\lib\$name"
+        $from = Join-Path $Root "vendor\sherpa\lib\$name"
         if (-not (Test-Path -LiteralPath $from)) { throw "missing $name; run scripts\fetch-sherpa.ps1" }
-        Copy-Item -LiteralPath $from -Destination $stage
+        Copy-Item -LiteralPath $from -Destination $Stage
     }
     foreach ($name in @('README.md', 'LICENSE', 'models.lock')) {
-        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $Root $name) -Destination $Stage
     }
     foreach ($name in @('install.ps1', 'uninstall.ps1')) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $Root "scripts\$name") -Destination $Stage
     }
-    if (Copy-VcRuntime -VsPath $vsPath -Destination $stage) {
+    if (Copy-VcRuntime -VsPath $VsPath -Destination $Stage) {
         Write-Host 'staged the Visual C++ runtime'
     }
+}
 
-    # Sign the staged executables before they are zipped, the way
-    # myware-scribe's build does (see docs/decisions/0002-windows-release.md).
-    # sign-azure.ps1 is all six variables or none and refuses a half-configured
-    # account, so it is only called when all six are set: then it signs and
-    # verifies and a failure fails the build. With any of them missing nothing
-    # is signed and nothing fails, and the zip carries the same unsigned
-    # binaries a local build produces. The third-party DLLs are not ours to
-    # sign.
-    $azureRequired = @(
-        'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET',
-        'AZURE_CODESIGN_ENDPOINT', 'AZURE_CODESIGN_ACCOUNT', 'AZURE_CODESIGN_PROFILE'
+# Sign the staged executables before they are zipped, the way myware-scribe's
+# build does (docs/decisions/0002-windows-release.md). sign-azure.ps1 is all six
+# variables or none and refuses a half-configured account, so it is only called
+# when all six are set: then it signs and verifies, and a failure fails the run.
+# With any of them missing nothing is signed and nothing fails, unless this is a
+# tag pipeline, where a missing signature is a release without a signature. The
+# third-party DLLs are not ours to sign.
+function Invoke-Signing {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Stage,
+        [Parameter(Mandatory = $true)][string]$Version,
+        [switch]$Require
     )
-    $azureMissing = @($azureRequired | Where-Object {
+
+    $missing = @($azureRequired | Where-Object {
             [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($_, 'Process'))
         })
-    if ($azureMissing.Count -eq 0) {
-        $toSign = @(Get-ChildItem -LiteralPath $stage -Filter '*.exe' | ForEach-Object { $_.FullName })
-        & (Join-Path $PSScriptRoot 'sign-azure.ps1') -Files $toSign -Description "myware-voice $version"
-        Write-Host "signed $($toSign.Count) executables"
+    if ($Require -and $missing.Count -gt 0) {
+        throw "signing is required but these Azure Trusted Signing variables are unset: $($missing -join ', ')"
+    }
+    if ($missing.Count -gt 0) {
+        Write-Host "Azure Trusted Signing not configured ($($missing -join ', ') unset); the executables are unsigned" -ForegroundColor Yellow
+        return
+    }
+
+    $toSign = @(Get-ChildItem -LiteralPath $Stage -Filter '*.exe' | ForEach-Object { $_.FullName })
+    & (Join-Path $Root 'scripts\sign-azure.ps1') -Files $toSign -Description "myware-voice $Version"
+    Write-Host "signed $($toSign.Count) executables"
+}
+
+function Write-PackageZip {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Stage,
+        [Parameter(Mandatory = $true)][string]$Package
+    )
+
+    $zip = Join-Path $Root "dist\$Package.zip"
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    # The archive holds the stage folder, so the version travels inside it.
+    Compress-Archive -Path $Stage -DestinationPath $zip
+    # Written from inside dist so the sidecar names the archive by basename,
+    # which is what `sha256sum -c` expects after both files are downloaded
+    # into one folder: hash, two spaces, basename.
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Path "$zip.sha256" -Encoding ASCII
+    Write-Host "zip: $zip"
+    Write-Host "sha256: $zip.sha256"
+}
+
+$root = Split-Path $PSScriptRoot -Parent
+Push-Location $root
+try {
+    $version = Get-ReleaseVersion -Root $root
+    $stage = Join-Path $root "dist\myware-voice-$version-win-x64"
+
+    if ($StageOnly) {
+        if (-not (Test-Path -LiteralPath $stage)) {
+            throw "No stage at $stage. Run without -StageOnly to build one, or restore the windows-build artefacts."
+        }
+        Write-Host "signing and packaging the existing stage at $stage"
     } else {
-        Write-Host "Azure Trusted Signing not configured ($($azureMissing -join ', ') unset); shipping the executables unsigned"
+        $built = Invoke-Build -Root $root -Dev:$Dev -SkipTests:$SkipTests -WithModel:$WithModel
+        Stage-Release -Root $root -Stage $stage -OutDir $built.OutDir -VsPath $built.VsPath
+    }
+
+    if ($NoSign) {
+        Write-Host 'signing skipped (-NoSign); the staged executables are unsigned'
+    } else {
+        # A tag is the release (docs/decisions/0002-windows-release.md), so a tag
+        # pipeline may not ship unsigned; everywhere else signing is opt-in.
+        $requireSigning = $RequireSigning -or [bool]$env:CI_COMMIT_TAG
+        Invoke-Signing -Root $root -Stage $stage -Version $version -Require:$requireSigning
     }
 
     if (-not $NoZip) {
-        $zip = Join-Path $root "dist\$package.zip"
-        if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-        # The archive holds the stage folder, so the version travels inside it.
-        Compress-Archive -Path $stage -DestinationPath $zip
-        # Written from inside dist so the sidecar names the archive by basename,
-        # which is what `sha256sum -c` expects after both files are downloaded
-        # into one folder: hash, two spaces, basename.
-        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Path "$zip.sha256" -Encoding ASCII
-        Write-Host "zip: $zip"
-        Write-Host "sha256: $zip.sha256"
+        Write-PackageZip -Root $root -Stage $stage -Package $package
     }
 
     Write-Host "staged: $stage"
