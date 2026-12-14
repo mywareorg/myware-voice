@@ -755,7 +755,8 @@ run.** What is wired:
 - The transport is loopback TCP on an ephemeral port with a per-run token in the
   state directory: an open port is not authority to open a microphone.
 - Delivery is `arboard` for the clipboard and `enigo` (`SendInput`) for the chord.
-- There is no toast equivalent of `notify-send` yet; failures go to the log.
+  A failed delivery raises a tray balloon — the Windows counterpart of
+  `notify-send` — and is written to the log whether or not the icon is up.
 
 Files follow the platform: `%APPDATA%\myware-voice` for configuration and
 `%LOCALAPPDATA%\myware-voice` for logs, the endpoint file, models and cache.
