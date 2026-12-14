@@ -483,6 +483,18 @@ a fix.
   Fixes: `scripts/ci-sign-repair-fetch.ps1` (digits-only guard naming the
   got-value, fetch, stage check) replaces the inline fetch block in
   `.gitlab-ci.yml`.
+- Run 4, attempt 2 (2026-12-14) -- the `-File` hardening behaved (the job
+  stopped at the failure instantly, no stumbling on) but the new script failed
+  to PARSE: a UTF-8 em-dash in a double-quoted string is read as ANSI by
+  Windows PowerShell 5.1 and mojibakes to `â€”`, whose trailing U+201D is a
+  double quote to the tokenizer and closes the string -- hence
+  `Unexpected token 'digits'`. Root-cause class: non-ASCII bytes in a no-BOM
+  UTF-8 `.ps1` decode as Windows-1252 and land as smart quotes.
+  `sign-azure.ps1:322` carried the same landmine in a single-quoted string
+  (would have fired on the REST-Succeeded path) -- defused before it ran.
+  Fix: `scripts/*.ps1` purged to pure ASCII (asserted:
+  `grep -lP '[^\x00-\x7F]' scripts/*.ps1` = no output) and AGENTS.md now
+  carries the ASCII rule for scripts.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 

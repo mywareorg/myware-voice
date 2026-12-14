@@ -32,7 +32,7 @@
     3. An Entra app registration with a client secret, granted the "Artifact
        Signing Certificate Profile Signer" role on the account.
     4. These masked CI/CD variables (mark all six Protected, and protect main
-       and the v* tag pattern — protected variables inject only on protected
+       and the v* tag pattern -- protected variables inject only on protected
        refs, so only main and tags sign): AZURE_TENANT_ID, AZURE_CLIENT_ID,
        AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT (for example
        https://eus.codesigning.azure.net/), AZURE_CODESIGN_ACCOUNT,
@@ -82,7 +82,7 @@ $resolved = @($Files | ForEach-Object {
 
 # Signing rewrites each target in place, so a read-only attribute or a
 # Zone.Identifier (Mark of the Web) denies the write before the service is ever
-# contacted — the classic signtool "Access is denied.". Normalise the attributes
+# contacted -- the classic signtool "Access is denied.". Normalise the attributes
 # and prove the file opens for write here, so that cause cannot hide behind the
 # dlib's opaque errors later. FileShare.Read keeps a concurrent scanner (an
 # antivirus on-demand read) from becoming a false alarm.
@@ -171,7 +171,7 @@ if (-not $DlibPath -or -not (Test-Path -LiteralPath $DlibPath)) {
 # HRESULT the dlib returns, and the same text stands for a denied write to the
 # target (ruled out above), a certificate-store or key-container denial under a
 # locked-down CI account (this runner already refused New-SelfSignedCertificate
-# with NTE_PERM — 0003), and a service-side 403, which Learn's FAQ maps to a
+# with NTE_PERM -- 0003), and a service-side 403, which Learn's FAQ maps to a
 # wrong endpoint region, account or profile name, or a missing "Artifact
 # Signing Certificate Profile Signer" role. Each probe below is one line of
 # evidence separating those branches; none of them aborts the run.
@@ -319,7 +319,7 @@ if ($signingToken) {
             }
             Write-Host "probe rest sign: final status: $final"
             if ($final -eq 'Succeeded') {
-                Write-Host 'probe rest sign: the SERVICE signs for this identity, account and profile — the signtool/dlib bridge is the failing layer'
+                Write-Host 'probe rest sign: the SERVICE signs for this identity, account and profile -- the signtool/dlib bridge is the failing layer'
             }
         }
     } catch {
@@ -338,7 +338,7 @@ if ($signingToken) {
 
 # Endpoint and timestamp reachability. Both hosts 403 a bare unauthenticated
 # GET (Azure Application Gateway front door; measured identically from a
-# second network, so Learn's "curl http://timestamp.acs.microsoft.com → 200"
+# second network, so Learn's "curl http://timestamp.acs.microsoft.com -> 200"
 # health check is stale). Only a transport failure is a finding here.
 $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
 if ($curl) {
@@ -420,10 +420,10 @@ Write-Step "signing with Azure Trusted Signing ($profile)"
 $signArgs = @("sign", "/v", "/debug", "/fd", "SHA256",
     "/tr", "http://timestamp.acs.microsoft.com", "/td", "SHA256",
     "/dlib", $DlibPath, "/dmdf", $MetadataPath, "/d", $Description) + $resolved
-# The dlib's dependent DLLs resolve through the standard search order —
-# signtool's own directory, System32, the current directory, PATH — never the
+# The dlib's dependent DLLs resolve through the standard search order --
+# signtool's own directory, System32, the current directory, PATH -- never the
 # dlib's own folder. Give the loader both hints (PATH and CWD): psign's
-# porting notes ("deploy the FULL bin\<arch> folder … the process loading the
+# porting notes ("deploy the FULL bin\<arch> folder ... the process loading the
 # dlib must find those DLLs") and field reports of a misleading error from a
 # missing companion DLL describe exactly this trap. Every path above is
 # absolute, so moving the working directory is safe.

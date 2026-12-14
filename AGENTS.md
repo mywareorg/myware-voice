@@ -24,6 +24,13 @@
   the integration tests. Run it before committing; it passes clean today, and
   `cargo lint-strict` is the same command with `-D warnings`.
 
+- PowerShell scripts must stay pure ASCII (all of `scripts/*.ps1`). Windows
+  PowerShell 5.1 reads a no-BOM UTF-8 script as ANSI, so a typographic dash or
+  quote inside a string mojibakes into a smart quote that closes the string and
+  breaks the parse -- it cost a sign-repair run. Typographic punctuation
+  belongs in Markdown only. Check with
+  `grep -lP '[^\x00-\x7F]' scripts/*.ps1` (no output = clean).
+
 ## This app
 
 A background daemon, not a window. The compositor owns the keybind; the daemon

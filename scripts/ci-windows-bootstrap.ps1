@@ -5,8 +5,8 @@
 
 .DESCRIPTION
   GitLab's hosted Windows runner (Beta) hands each job a fresh VM with an
-  unpublished toolset — the fleet's preinstalled-software list 404s (see
-  docs/decisions/0002-windows-release.md) — and the beta documentation's answer
+  unpublished toolset -- the fleet's preinstalled-software list 404s (see
+  docs/decisions/0002-windows-release.md) -- and the beta documentation's answer
   is that a job installs what it needs. So this script prints an inventory,
   installs Rust when cargo is absent, installs the VS Build Tools C++ workload
   when MSVC is absent, and fails with one clear sentence if the machine still
@@ -225,7 +225,7 @@ if (-not (Find-VisualStudio)) {
     Say "MSVC not found; installing the VS Build Tools C++ workload (multi-GB, slow on 2 vCPU)"
     $boot = Join-Path $env:TEMP 'vs_buildtools.exe'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vs_buildtools.exe' -OutFile $boot
-    # 3010 is "success, reboot required" — the compiler works without the reboot.
+    # 3010 is "success, reboot required" -- the compiler works without the reboot.
     & $boot --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended | Out-Host
     if ($LASTEXITCODE -notin 0, 3010) { throw "VS Build Tools installer exited with $LASTEXITCODE" }
 }

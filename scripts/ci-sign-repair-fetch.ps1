@@ -6,8 +6,8 @@
 .DESCRIPTION
   The before_script step of windows-sign-repair. It is a script rather than an
   inline `- |` block on purpose (0003, Run 4 attempt 1): the hosted runner's
-  PowerShell wrapper swallowed that block's `throw` — the job printed the
-  error and CONTINUED into the script steps — while a `-File` script's exit
+  PowerShell wrapper swallowed that block's `throw` -- the job printed the
+  error and CONTINUED into the script steps -- while a `-File` script's exit
   code fails the job immediately. Every failure here must stop the run, so
   every failure here is a script failure.
 
@@ -23,7 +23,7 @@ Set-StrictMode -Version Latest
 
 $jobId = "$env:SIGN_REPAIR_JOB_ID"
 if ($jobId -notmatch '^\d+$') {
-    throw "sign_repair_job_id must be the numeric windows-build job id — digits only, copied from the job-page URL; got '$jobId'. A trailing comma or space from a pasted list is the usual cause."
+    throw "sign_repair_job_id must be the numeric windows-build job id -- digits only, copied from the job-page URL; got '$jobId'. A trailing comma or space from a pasted list is the usual cause."
 }
 
 $url = "$env:CI_API_V4_URL/projects/$env:CI_PROJECT_ID/jobs/$jobId/artifacts"
