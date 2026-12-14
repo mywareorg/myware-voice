@@ -147,7 +147,9 @@ proof + install test; R6 = versioned compile; R7 = P4 + publish).
   first signed artefact before claiming P3.
 - The dlib's .NET prerequisite is ambiguous (Learn says .NET 8; the NuGet page
   for Microsoft.ArtifactSigning.Client 1.0.151 says .NET 10). The bootstrap
-  installs .NET 8 per Learn; a tag run shows which one the dlib wants.
+  installs .NET 8 per Learn; `sign-azure.ps1`'s sign-chain probe prints
+  `dotnet --list-runtimes` beside the dlib's machine type, so the next run
+  shows what is actually there.
 - MSI silent install, NuGet SDK extraction, the dlib load and the fresh-VM
   `windows-sign` flow are unproven until the first `v*` tag pipeline. No
   `pwsh` exists on the editing desk, so the PowerShell parse check is open too;
@@ -396,8 +398,35 @@ a fix.
   used as a `-f` composite format string — unescaped outer braces →
   `FormatError` every run (previously unreachable). Fix `44ce90e` (doubled
   `{{`/`}}`, byte-identical output to the `/dmdf` metadata file).
-- Run 2 — pending. Remaining unproven: the actual Azure signing call +
-  makeappx/MSIX packing.
+- Run 2 — the mechanism held (metadata fix `44ce90e` ✓, stage fetch ✓,
+  bootstrap ✓: SDK signtool 10.0.26100.0 x64, .NET 8, Client Tools + dlib
+  located) and the run died at the first real Azure call: `signtool sign`
+  failed 3/3 with `SignTool Error: Access is denied.` (`sign-azure.ps1:183`).
+  Diagnosis: that text is ERROR_ACCESS_DENIED/E_ACCESSDENIED rendered from the
+  dlib's failure HRESULT — the same shape as the unresolved public reports
+  (learn.microsoft.com/answers/6017478 and 5877886, forum.gitlab.com/t/105126),
+  one of which proved by Process Monitor that no filesystem or registry denial
+  occurred while a REST sign with the same identity returned 202. Learn's FAQ
+  maps this class to a service-side 403: endpoint not the account's own region
+  URI ("commonly"), account or profile name, role scope, profile state. Live
+  branches here: (a) that 403 class, (b) a store or key-container denial under
+  the hosted runner's account — the NTE_PERM precedent above — and both share
+  the text. Excluded: target-file causes (fresh `Expand-Archive`, same-user
+  ACLs; Go's zip writer and .NET's extraction carry no read-only bit).
+  Fix: `sign-azure.ps1` now probes the branch points before signing (dlib
+  machine type vs signtool, `dotnet --list-runtimes`, `CurrentUser\My` vs
+  `LocalMachine\My` writes with their error text, a client-secret token probe
+  against the ARM and codesigning scopes, endpoint and timestamp HTTP codes),
+  normalises target attributes and proves each opens for write, writes
+  `CorrelationId` (the CI pipeline/job id) and `ExcludeCredentials` into the
+  `/dmdf` metadata (both Learn-supported; the exclusion also closes
+  DefaultAzureCredential silently falling through to the fleet's managed
+  identity on an Azure VM), and names the 403 checklist when signtool fails.
+- Run 3 — pending. Decisive for (a) vs (b): token probes 200 + `LocalMachine\My`
+  denied ⇒ the runner account; token 200 + stores writable ⇒ the service 403
+  checklist (portal: endpoint region vs account region, Signer role at the
+  ACCOUNT resource, names byte-for-byte); token failing ⇒ fix the `AZURE_*`
+  identity variables. Still unproven after that: the makeappx/MSIX packing.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
