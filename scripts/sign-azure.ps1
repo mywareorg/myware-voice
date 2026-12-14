@@ -163,7 +163,12 @@ $MetadataPath = [System.IO.Path]::GetFullPath($MetadataPath)
 if ($MetadataPath -match '\s') {
     throw "The signing metadata path contains whitespace: $MetadataPath. Build under a path without spaces; the dlib cannot take a quoted /dmdf path."
 }
-$metadataTemplate = '{"Endpoint":"{0}","CodeSigningAccountName":"{1}","CertificateProfileName":"{2}"}'
+# The dlib reads this as the JSON it is, but -f treats it as a composite format
+# string, where a literal brace must be doubled: a single outer brace makes the
+# format item invalid and throws "Error formatting a string: Input string was not
+# in a correct format" before signtool is ever called. `{{`/`}}` produce the
+# braces; {0}/{1}/{2} stay the items.
+$metadataTemplate = '{{"Endpoint":"{0}","CodeSigningAccountName":"{1}","CertificateProfileName":"{2}"}}'
 $metadata = $metadataTemplate -f $endpoint, $account, $profile
 Set-Content -LiteralPath $MetadataPath -Value $metadata -Encoding ASCII -NoNewline
 
