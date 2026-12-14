@@ -30,12 +30,21 @@ Pipeline efficiency, verbatim:
 
 > It would also be good if the gitlab runner doens't recompile when it isn't necessary.  Is there a way we can only do code signing if the code hasn't changed?
 
-Read (confirmation pending) as: when the code has not changed, run only the
-signing and packaging step against the existing build instead of recompiling,
-and skip signing when the artefact is already signed. The literal reading —
-"sign only when the code has NOT changed" — is flagged: taken literally, a
-changed build would never be re-signed and the signature would not match the
-code.
+Confirmed as "both": when the code has not changed, skip everything, and let a
+signing-only re-run sign an existing build without recompiling. The literal
+reading — "sign only when the code has NOT changed" — is flagged: taken
+literally, a changed build would never be re-signed and the signature would not
+match the code.
+
+Store download surface, verbatim (2026-12-14):
+
+> website's msix download will need to be updated
+
+Read as: myware.org's Windows download surface must be updated to serve the
+signed `voice-windows-x64.msix` from this release — links or buttons, the
+store's `releases.json` name + sha256 entries, `publish-release.mjs`'s artefact
+list and the worker redeploy. The exact shape is confirmed by recon over
+myware-store / myware-ui before any change in those repos.
 
 ## What the failing run showed
 
@@ -105,7 +114,11 @@ instead and main waits for that merge.
    `myware-voice doctor` clean; the free version usable.
 4. **P4 — Store user-flow test** — the goal quote satisfied end to end: download
    from the store, install, run the free version, activate with an
-   admin-generated key. Purchased keys are out of scope for this round.
+   admin-generated key. Purchased keys are out of scope for this round. First
+   sub-step (the 2026-12-14 request quoted verbatim above): the store's Windows
+   download surface serves the signed MSIX — links, `releases.json` name +
+   sha256 entries, `publish-release.mjs` artefact list, worker redeploy, and
+   `apps.voice.version` bumped for "Check for updates".
 5. **P5 — Pipeline efficiency** — a commit that changes no build input runs no
    22-minute build (docs-only commits already skip both jobs via
    `rules: changes:` and the `build-changes` list), and a signing-only re-run
