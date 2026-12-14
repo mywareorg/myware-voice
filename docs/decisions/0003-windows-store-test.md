@@ -146,10 +146,12 @@ Current phase: **P1**.
   signing; the Client Tools install per run (`ci-windows-bootstrap.ps1
   -Signing`); the sign-only path is `build-windows.ps1 -StageOnly` behind the
   build/sign job split.
-- `packaging/identity.json` `publisher` ("CN=MyWare Voice Test") must match the
-  Azure certificate profile's subject exactly or the install is refused. The
-  subject is only known from the certificate: confirm against
-  `signtool verify /pa /v` on the first signed artefact before claiming P3.
+- `packaging/identity.json` `publisher` must match the Azure certificate
+  profile's subject exactly or the install is refused. `bd2f9d3` set it to the
+  cert subject byte-for-byte (`CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc,
+  C=US` — `S=nc` is lowercase; first suspect if an install still reports a
+  Publisher mismatch). Still confirm against `signtool verify /pa /v` on the
+  first signed artefact before claiming P3.
 - The dlib's .NET prerequisite is ambiguous (Learn says .NET 8; the NuGet page
   for Microsoft.ArtifactSigning.Client 1.0.151 says .NET 10). The bootstrap
   installs .NET 8 per Learn; a tag run shows which one the dlib wants.
@@ -157,6 +159,121 @@ Current phase: **P1**.
   `windows-sign` flow are unproven until the first `v*` tag pipeline. No
   `pwsh` exists on the editing desk, so the PowerShell parse check is open too;
   `.gitlab-ci.yml` passed `ci/lint` (`valid=true`).
-- 0002 Phase 3 items — Windows integration suite (then `#![cfg(unix)]`), stale
-  cue line and `/proc`-only RSS in `src/main.rs`, UIPI elevated targets in
-  `src/inject/windows.rs` — are P3/P4 terrain and untouched here.
+- 0002 Phase 3 items — the Windows integration suite (most tests still
+  `#[cfg(unix)]`) stays P3/P4 terrain. The other three are resolved at HEAD:
+  stale cue line and `/proc`-only RSS in `src/main.rs` (`d34299b`,
+  2026-12-08), UIPI elevated targets in `src/inject/windows.rs` (`0992741` +
+  `d34299b`); the stale README notification note was corrected in `11423ab`.
+- Residual UIPI gaps, kept visible: the elevation query fails **open** (returns
+  "not elevated") whenever `OpenProcess`/`OpenProcessToken` is denied
+  (`src/inject/windows.rs:130-139`), and the refusal also fires when the daemon
+  itself is elevated. Neither is verifiable on Linux — Windows has only been
+  compiled and type-checked, never run.
+
+## Session record — 2026-12-14 (release mechanics + P4 recon)
+
+Appended while `v0.2.0-rc3` (pipeline 3198249403) queued behind rc2. Facts
+reconciled against source at the cited paths; nothing below has been exercised
+at runtime.
+
+### P4 licence-key runbook (annex)
+
+Admin side (myware-store):
+
+- Mint path: https://myware.org/admin → /admin/keys → "Issue a key manually"
+  (`src/admin.ts:2583-2592`), which POSTs `/keys/manual` (`admin.ts:3501`).
+- The key is `MYWR-XXXX-XXXX-XXXX-XXXX`, 16 random characters from an
+  unambiguous alphabet (`src/pricing.ts:10-16`).
+- Issuance writes a $0 order with `status='manual'` (`admin.ts:3532`); the
+  token is emailed best-effort at issue time (`admin.ts:3562-3563`) — delivery
+  never throws, so a mail outage cannot fail issuance.
+- The full key is re-displayable at /admin/orders/:id via "Show keys again"
+  (`admin.ts:3190-3237`), which prints "No email delivery is configured. Copy
+  the key and send it yourself." (`admin.ts:3233`).
+- The panel is gated by a Cloudflare Access JWT, or a loopback-only
+  `ADMIN_DEV_TOKEN` (`admin.ts:60-87`).
+
+Tester side (myware-voice):
+
+- `myware-voice licence install --key MYWR-… --email you@example.com`, or
+  `--file ./licence` (`src/main.rs:399-402`; the `--file` branch is
+  `main.rs:389-397`).
+- Redemption POSTs `{key, app:"voice", email}` to `{STORE_URL}/api/redeem`
+  (`src/redeem.rs:160-173`; `STORE_URL` defaults to https://myware.org,
+  `redeem.rs:26-29`).
+- The returned document is verified against the baked-in public key before it
+  is written (`redeem.rs:114-122`).
+- It lands at `%LOCALAPPDATA%\myware-voice\licence` on Windows
+  (`src/dirs.rs:231-233`; the data dir resolves via `LOCALAPPDATA`,
+  `dirs.rs:137-145`).
+- The daemon hot-reloads the licence when the file stamp changes
+  (`src/daemon.rs:1367-1393`). The settings window's Pro section offers the
+  same redemption (`settings/src/main.rs:1004-1035`, `Message::UnlockPro`
+  `:529-549`).
+
+Behaviour contract (myware-voice):
+
+- Free tier is fully functional, no nag (`src/licence.rs:6-9`).
+- The only Pro feature is word-by-word streaming (`src/daemon.rs:537-539`,
+  `stream_online && tier.is_pro()`); non-Pro streaming falls back to phrase
+  chunks (`daemon.rs:593-595`).
+- The offline check is honest, not enforceable (`licence.rs:7-9`).
+- Store tokens are perpetual: `expires` exists Rust-side only, and its absence
+  means no expiry (`licence.rs:110-112`).
+- `app`, when present, must be `"voice"` (`licence.rs:198-206`); `subject` and
+  `issued` are printed/kept but never checked (`licence.rs:99-104`).
+- No revocation or machine binding. `entitlements.revoked_at` only blocks
+  future redemptions (myware-store `src/worker.ts:587-605`).
+
+Highest-risk unknown: nothing proves the deployed Worker secret
+`LICENCE_PRIVATE_KEY` derives the public key baked at `src/licence.rs:30-31`
+(`11a1ac63…`) and `.gitlab-ci.yml:244`. If they differ, every redemption fails
+client-side with `SIGNATURE_VERIFY_FAILED` (`redeem.rs:114-122`). Untested at
+runtime: the live /api/redeem round trip, `install_file` (`redeem.rs:140-158`),
+and admin issuance against real D1.
+
+Suggested runbook: admin mints a key → tester installs
+https://myware.org/releases/voice-windows-x64.msix → `myware-voice model
+download` (the model is not bundled) → prove the free tier works → `licence
+install --key … --email …` → verify the licence file is written and `licence
+show`/`doctor` report Pro → Pro check: word-by-word streaming (needs `model
+download --streaming`, the zipformer).
+
+### rc-tag timeline
+
+- v0.2.0-rc1 → signing-preflight FAILED in 8 s; all six `AZURE_*` unset
+  (protected+masked variables inject only on protected refs; the gate worked as
+  designed, zero build burn). Cause: `v*` was not a protected tag.
+- Protected tags are project-scoped — no group-level equivalent, branches only
+  — so each signing project needs its own `v*` (myware-voice and myware-scribe
+  have them now; myware-store/myware-ui don't sign).
+- DELETE-TRAP: `git push origin :v0.2.0-rc1` is rejected on GitLab ("You can
+  only delete protected tags using the web interface") but the same push
+  SUCCEEDED on the GitHub mirror first — parity broke (rc1 missing on the
+  GitHub mirror only).
+- v0.2.0-rc2 → preflight GREEN in 16 s, all six set (definitive runtime proof
+  the protected variables inject on a protected `v*` ref).
+- Publisher fix `bd2f9d3` set `packaging/identity.json` publisher to the cert
+  subject `CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc, C=US` (byte-for-byte
+  — `S=nc` lowercase; first suspect if an install still reports a Publisher
+  mismatch).
+- v0.2.0-rc3 minted on `bd2f9d3` → pipeline 3198249403, queued on the shared
+  `windows-build` resource_group behind rc2.
+
+### Zombie-cancel quirk (ops note)
+
+Canceling a running Windows job mid-compile left the process tree alive — the
+job sat `canceling` while still building (~22 wasted compute minutes); the
+runner never delivered the kill. No force-cancel exists, and job-level API
+cancels 403 for non-member tokens. Lesson: a cancel of a running Windows job is
+not instant — budget the full job duration before retrying.
+
+### Compute-minutes note
+
+GitLab SaaS Windows medium cost factor = 1× (Beta) (macOS 6–12×; Linux small
+1×); usage = job duration/60 × cost factor. The Free tier is 400 compute
+minutes/month per top-level namespace, resets the 1st; purchased packs are
+consumed after the monthly quota. Group mywareorg measured:
+`shared_runners_minutes_limit` 400, `extra_shared_runners_minutes_limit` 1000.
+December spend so far ≈90 of 400 including the zombie (estimate). Usage UI
+(token can't read it): https://gitlab.com/groups/mywareorg/-/usage_quotas.

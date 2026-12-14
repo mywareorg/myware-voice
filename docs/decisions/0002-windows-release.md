@@ -124,10 +124,14 @@ of it is bloat):
   README's CI paragraphs no longer describe `windows-cross`/`windows-msix`.
 - **3 — Runtime proof and small fixes** — `doctor` clean and one full
   dictation round-trip (hotkey → capture → transcribe → clipboard → paste) on
-  a real Windows machine; the integration suite enabled on Windows (today it
-  is `#![cfg(unix)]`); the stale cue line (`src/main.rs`), peak RSS
+  a real Windows machine; the integration suite enabled on Windows (most tests
+  still carry `#[cfg(unix)]`); the stale cue line (`src/main.rs`), peak RSS
   (`src/main.rs`, `/proc`-only) and the UIPI elevated-target behaviour
-  (`src/inject/windows.rs`) resolved.
+  (`src/inject/windows.rs`) resolved. The three small fixes are done at HEAD:
+  cue line and Windows RSS in `d34299b` (2026-12-08), UIPI in `0992741` +
+  `d34299b`; the stale README notification note was corrected in `11423ab`.
+  The runtime proof and the full integration-suite enablement stay open —
+  Windows has never been run, only compiled and type-checked.
 - **4 — Release mechanics** — a toolchain pin (none exists today), the three
   version literals bumped together (`Cargo.toml`, `settings/Cargo.toml`,
   `packaging/PKGBUILD`), a CHANGELOG, and one tag publishing through
