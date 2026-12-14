@@ -225,19 +225,65 @@ Behaviour contract (myware-voice):
 - No revocation or machine binding. `entitlements.revoked_at` only blocks
   future redemptions (myware-store `src/worker.ts:587-605`).
 
-Highest-risk unknown: nothing proves the deployed Worker secret
-`LICENCE_PRIVATE_KEY` derives the public key baked at `src/licence.rs:30-31`
-(`11a1ac63…`) and `.gitlab-ci.yml:244`. If they differ, every redemption fails
-client-side with `SIGNATURE_VERIFY_FAILED` (`redeem.rs:114-122`). Untested at
-runtime: the live /api/redeem round trip, `install_file` (`redeem.rs:140-158`),
-and admin issuance against real D1.
+Highest-risk unknown — RESOLVED 2026-12-14 (see "Keypair verification —
+completed PASS" below): the deployed Worker secret `LICENCE_PRIVATE_KEY` is the
+private half of the public key baked at `src/licence.rs:30-31` (`11a1ac63…`) and
+`.gitlab-ci.yml:244` — one live signature verified against public material only
+(Ed25519 unforgeability). The live /api/redeem round trip is now proven at
+runtime (it ran and returned a well-formed document). Remaining untested on a
+real machine: the Windows app's own install/verify path and `install_file`
+(`redeem.rs:140-158`).
 
-Suggested runbook: admin mints a key → tester installs
+Suggested runbook: step 0 (pair check) — done 2026-12-14, PASS, see record
+below → admin mints a key → tester installs
 https://myware.org/releases/voice-windows-x64.msix → `myware-voice model
 download` (the model is not bundled) → prove the free tier works → `licence
 install --key … --email …` → verify the licence file is written and `licence
 show`/`doctor` report Pro → Pro check: word-by-word streaming (needs `model
 download --streaming`, the zipformer).
+
+### Keypair verification — completed PASS (2026-12-14)
+
+Contract (verbatim):
+
+> we need to ensure these keys are indeed a pair.  but this is a sensitive security operation
+
+The risk tested: the deployed Worker secret `LICENCE_PRIVATE_KEY` might not
+derive the public key baked into the binaries
+(`11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6`,
+`myware-voice/src/licence.rs:30-31`), in which case every redemption would fail
+client-side with `SIGNATURE_VERIFY_FAILED` (`redeem.rs:114-122`).
+
+Method — a "zero-knowledge round trip", chosen because Worker secrets are
+write-only (nobody can read the private key back), so the only honest proof is
+one real signature through the production code path, checked with public
+material only:
+
+1. Admin minted a throwaway key at /admin/keys (email
+   `keypair-check@myware.test`, `Uses=1`, reason "keypair verification");
+   synthetic address — `.test` is an undeliverable reserved TLD and `subject`
+   is never checked at runtime.
+2. One live round trip: `POST https://myware.org/api/redeem` with `{key,
+   app:"voice", email:"keypair-check@myware.test"}` → response shape
+   `{"document": …, "app":"voice", "subject":…, "usesRemaining":0}`; the
+   document field carries `subject` = "keypair-check@myware.test" / `tier` =
+   "pro" / `issued` = 1797277384 / `app` = "voice", then `---`, then a 128-hex
+   Ed25519 signature.
+3. The signature verified against the baked public key with
+   `/tmp/opencode/verify-pair.mjs` (Node crypto, public material only),
+   replicating the split semantics of `licence.rs:231-242` (payload = verbatim
+   bytes before the `---` seam line, trailing newline included).
+
+Verification evidence (all PASS, exit 0): the published-vector self-test
+(`docs/licensing.md` worked example, test keypair `8fbaddf6…`) verifies; the
+negative control — stripping the payload's trailing newline fails — holds for
+both the vector and the live document; live invariants (128 lowercase hex
+signature, 85-byte payload byte-identical to the expected construction) hold;
+the LIVE signature verifies against `11a1ac63…`.
+
+Conclusion: the deployed `LICENCE_PRIVATE_KEY` IS the private half of
+`11a1ac63…` (Ed25519 unforgeability). Cost: one spent key use + one $0
+order/entitlement row; the private key was never handled by anyone.
 
 ### rc-tag timeline
 
