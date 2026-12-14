@@ -116,16 +116,34 @@ instead and main waits for that merge.
 
 Current phase: **P1**.
 
+## Progress
+
+- 2026-12-14 — Contract recorded here; MR !1's content merged to main
+  (`6620486`), which leaves !1 with an empty diff: build triggers are tags.
+  P2/P5 static work landed (`cfc3942`, `7c26c71`, `e7870c2`, `4fd1277`;
+  `ci/lint` `valid=true`): the build/sign job split with sign-only retry,
+  tag-only `signing-preflight`, per-run Client Tools install, and the test-cert
+  fallback dropped (0002 amended). Runtime proof is the first `v*` tag
+  pipeline. P1's open item is the variables' flags and `v*` tag protection.
+
 ## Known gaps called out
 
-- `make-test-cert.ps1` cannot create a key container on the hosted runner
-  (NTE_PERM). A stored PFX behind a CI file variable, imported instead of
-  generated, is the shape that works there — decision pending P1.
-- `sign-azure.ps1` needs the Client Tools on every fresh VM; nothing installs
-  them per run yet (bootstrap fetches Rust, 7-Zip and the SDK tools only).
-- Signing of the staged executables happens inside `build-windows.ps1` before
-  the zip; a sign-only path must call it without a compile
-  (`package-msix.ps1 -SkipBuild` already skips its build).
+- RESOLVED 2026-12-14 (0002 amendment): the NTE_PERM self-signed fallback is
+  gone — MR packages are an honest unsigned packaging smoke, tags require
+  signing; the Client Tools install per run (`ci-windows-bootstrap.ps1
+  -Signing`); the sign-only path is `build-windows.ps1 -StageOnly` behind the
+  build/sign job split.
+- `packaging/identity.json` `publisher` ("CN=MyWare Voice Test") must match the
+  Azure certificate profile's subject exactly or the install is refused. The
+  subject is only known from the certificate: confirm against
+  `signtool verify /pa /v` on the first signed artefact before claiming P3.
+- The dlib's .NET prerequisite is ambiguous (Learn says .NET 8; the NuGet page
+  for Microsoft.ArtifactSigning.Client 1.0.151 says .NET 10). The bootstrap
+  installs .NET 8 per Learn; a tag run shows which one the dlib wants.
+- MSI silent install, NuGet SDK extraction, the dlib load and the fresh-VM
+  `windows-sign` flow are unproven until the first `v*` tag pipeline. No
+  `pwsh` exists on the editing desk, so the PowerShell parse check is open too;
+  `.gitlab-ci.yml` passed `ci/lint` (`valid=true`).
 - 0002 Phase 3 items — Windows integration suite (then `#![cfg(unix)]`), stale
   cue line and `/proc`-only RSS in `src/main.rs`, UIPI elevated targets in
   `src/inject/windows.rs` — are P3/P4 terrain and untouched here.

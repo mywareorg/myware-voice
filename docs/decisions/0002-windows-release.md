@@ -169,3 +169,30 @@ first run measures what is missing, and the scripts fetch what they can
 (`fetch-sherpa.ps1` downloads 7-Zip, `windows-sdk.ps1` fetches the SDK tools).
 Phase 2's definition of done stands: one merge-request or tag pipeline green,
 signed MSIX and zip with sidecars, non-empty Windows test run.
+
+## Amendment — 2026-12-14: no self-signed fallback, build and sign split
+
+Later wording, verbatim:
+
+> It would also be good if the gitlab runner doens't recompile when it isn't necessary.  Is there a way we can only do code signing if the code hasn't changed?
+
+Confirmed back as "both": skip everything when the code is unchanged, and let a
+signing-only re-run sign an existing build without recompiling. The full
+contract and campaign live in 0003.
+
+**What changed.** Decision 3's fallback clause is dropped: the self-signed test
+certificate cannot be created on the hosted runner
+(`New-SelfSignedCertificate … NTE_PERM`, run of 2026-12-09), and 0003's route is
+the production-signed tag build. Merge-request pipelines now emit the unsigned
+zip and an unsigned MSIX packaging smoke; a tag pipeline requires a signature
+and fails without one. `scripts/make-test-cert.ps1` is deleted.
+
+**Build and sign split.** `windows-build` compiles and stages
+(`build-windows.ps1 -NoSign -NoZip`); `windows-sign` signs the restored stage and
+packages it (`-StageOnly`, `package-msix.ps1 -SkipBuild`), so retrying the sign
+job never recompiles. A tag-only `signing-preflight` asserts the six `AZURE_*`
+names — values are never printed — before a 22-minute compile starts; their
+presence on a protected ref also proves the `v*` tag pattern is protected.
+Signing is idempotent (`signtool verify /pa` before signing), and
+`ci-windows-bootstrap.ps1 -Signing` installs the Windows SDK Build Tools and the
+Artifact Signing Client Tools per run.

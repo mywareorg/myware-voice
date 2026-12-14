@@ -670,23 +670,29 @@ choose More info → Run anyway. That is a signing certificate decision, not a b
 ### Signed MSIX, for sideloading
 
 ```powershell
-.\scripts\package-msix.ps1            # build, self-sign, pack
+.\scripts\package-msix.ps1            # build and pack
 .\scripts\package-msix.ps1 -Install   # and install it
 ```
 
 Three pieces, in order: `build-windows.ps1` stages the executables and runtime,
-`make-test-cert.ps1` creates or reuses a self-signed code-signing certificate whose
-subject matches `packaging\identity.json`, and `make-msix.ps1` lays the package
-out, renders `packaging\AppxManifest.xml.template`, indexes the tile assets with
-`makepri`, packs with `makeappx`, unpacks it again to prove nothing was lost, and
-signs it with `signtool`.
+`make-msix.ps1` lays the package out, renders
+`packaging\AppxManifest.xml.template`, indexes the tile assets with `makepri`,
+packs with `makeappx`, and unpacks it again to prove nothing was lost.
+`sign-azure.ps1` then signs the package with Azure Trusted Signing when all six
+`AZURE_*` variables are set (a protected tag pipeline has them; a workstation
+usually does not), or with a `-PfxPath` certificate you already own.
 
-The certificate is per-user and does not need elevation: the private half stays in
-`Cert:\CurrentUser\My`, the `.cer` goes into `Cert:\CurrentUser\TrustedPeople`,
-and the package installs with `Add-AppxPackage` on this machine. Anywhere else it
-will not install until that certificate is trusted there, which is what
-"self-signed" means. `-NoCertificate` packs without signing when you only want to
-inspect the contents, and `-SkipBuild` reuses an existing `dist` folder.
+With neither, the package stays **unsigned**: a packaging smoke that
+`Add-AppxPackage` refuses. There is no self-signed fallback — creating a key
+container is denied under the CI runner's service account, and a self-signed
+package only ever installed where its certificate was trusted.
+
+The manifest's `publisher` in `packaging\identity.json` must match the signing
+certificate's subject character for character or the install is refused; with
+Azure Trusted Signing the subject comes from the certificate profile, so check
+it against `signtool verify /pa /v` on a signed artefact. `-NoCertificate` packs
+without signing when you only want to inspect the contents, and `-SkipBuild`
+reuses an existing `dist` folder.
 
 The daemon runs at login through the manifest's `windows.startupTask`, because the
 settings window is the app's face and the daemon has no window of its own. The
@@ -694,10 +700,12 @@ settings window is the app's face and the daemon has no window of its own. The
 given silence rather than an error.
 
 CI mirrors `myware-scribe`'s pipeline (see `docs/decisions/0002-windows-release.md`):
-`windows-build` and `linux-build` run on GitLab.com's hosted runners, with a
-merge request as the gate and a tag as the release. `windows-build` runs `build-windows.ps1` and
-then `package-msix.ps1`, so the CI artefacts are the signed MSIX,
-`voice-windows-x64.zip`, and their `.sha256` sidecars.
+GitLab.com's hosted runners take a merge request as the gate and a tag as the
+release. `windows-build` compiles and stages; `windows-sign` signs and packages
+`voice-windows-x64.zip`, the MSIX and their `.sha256` sidecars, and retrying it
+alone never recompiles. A tag pipeline signs with Azure Trusted Signing and
+fails if the credentials are missing; a merge-request pipeline emits the
+unsigned zip and an unsigned MSIX packaging smoke.
 
 Or build the release folder in one command from a checkout:
 
