@@ -2,12 +2,13 @@
 
 ## Branches
 
-- Work on `main`. There is one developer; a tag marks what is releasable, not a
-  branch. `dev` is retired.
+- Work on `main`. Push directly and say what changed. There is one developer; a
+  tag marks what is releasable, not a branch.
 - **No merge requests.** The owner's words, verbatim: "why are we having Merge
   requests? don't have merge requests we own the damn thing". There is one
   developer and this repository is owned outright; an MR is a review nobody
-  performs. Push to `main` directly and say what changed.
+  performs.
+- Branching workflows beyond `main` are the owner's to institute if and when they want one. The owner's words, verbatim: "get rid of the dev before main rule. I will institute it manually as needed. again. purge it". Nothing in this file may reintroduce one.
 
 ## Commits
 
