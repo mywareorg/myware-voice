@@ -6,6 +6,14 @@
 //! daemon, so a window cannot wedge a recording: the daemon watches the config and
 //! licence files and applies what it finds on its own.
 
+// No terminal window, ever: a GUI-subsystem executable on Windows in every
+// build. The MSIX tile and the Start-menu entry launch this binary directly,
+// and a console-subsystem executable started from a tile opens a console window
+// that then stays for the life of the settings window. `main` writes failures to
+// the log, and `console::own()` keeps that from panicking when no terminal is
+// there to take them.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
 use iced::{font, Element, Font, Length, Task};
@@ -40,6 +48,7 @@ const STREAM_SEGMENTS: [&str; 4] = ["5 s", "8 s", "12 s", "20 s"];
 const HEADER_LOGO_SIZE: f32 = 67.0;
 
 fn main() -> iced::Result {
+    myware_voice::console::own();
     // The tray starts this with CREATE_NO_WINDOW, so an iced failure would
     // otherwise disappear with the console.
     let result = run();
@@ -49,7 +58,67 @@ fn main() -> iced::Result {
     result
 }
 
+/// Bring the daemon up before anything else. The tray icon and the push-to-talk
+/// chord both belong to the daemon -- it creates the notification-area icon and
+/// it is what calls `RegisterHotKey` -- so a settings window with no daemon
+/// behind it is a dead chord and no icon, with nothing on screen to say why.
+/// The MSIX startup task only runs at logon, which leaves a first run in exactly
+/// that state, so this window starts the daemon itself.
+fn ensure_daemon() {
+    if daemon_up() {
+        return;
+    }
+    let Some(path) = sibling_exe("myware-voice-daemon") else {
+        myware_voice::log::error("settings: myware-voice-daemon is not installed beside this window");
+        return;
+    };
+
+    let mut command = std::process::Command::new(&path);
+    #[cfg(windows)]
+    {
+        // Match what the tray does for this window: no console, ever.
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Err(error) = command.spawn() {
+        myware_voice::log::error(&format!("settings: could not start the daemon: {error}"));
+        return;
+    }
+    myware_voice::log::write(&format!("settings: started {}", path.display()));
+
+    // Wait briefly so the chord is live before the window can be touched. A
+    // second daemon refuses to start rather than colliding, so this only ever
+    // completes one way or times out.
+    for _ in 0..20 {
+        if daemon_up() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    myware_voice::log::error("settings: the daemon did not answer within 2 s");
+}
+
+/// Whether a daemon already owns the transport endpoint. Any error that is not
+/// "nothing is listening" counts as running: a second daemon refuses to bind, so
+/// guessing the other way would only produce a refused start.
+fn daemon_up() -> bool {
+    match myware_voice::daemon::request("status") {
+        Ok(_) => true,
+        Err(error) => !myware_voice::transport::is_unreachable(&error),
+    }
+}
+
+/// An executable that sits beside this one, which is where the build stages all
+/// three binaries and therefore where an MSIX install keeps them too.
+fn sibling_exe(stem: &str) -> Option<std::path::PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let path = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
+    path.is_file().then_some(path)
+}
+
 fn run() -> iced::Result {
+    ensure_daemon();
     // The tray icon and the launcher start this executable on every click. The
     // second one hands its pane to the first and exits; the request reaches the
     // open window through the file its subscription polls.

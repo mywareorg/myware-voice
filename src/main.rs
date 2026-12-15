@@ -1,3 +1,8 @@
+// No terminal window, ever: a GUI-subsystem executable on Windows in every
+// build. `console::own()` is what keeps `myware-voice status` printable when
+// there is a terminal to print to, and a double-click silent when there is not.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -191,6 +196,7 @@ enum Command {
 }
 
 fn main() -> Result<()> {
+    myware_voice::console::own();
     match Cli::parse().command {
         Command::Doctor => doctor(),
         Command::Transcribe {

@@ -4,6 +4,7 @@
 //! inside the daemon instead (`src/overlay.rs`). The binary still exists on other
 //! targets so that `cargo build --workspace` does not have to be told which
 //! platform it is on — the whole implementation is behind the `cfg`.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(target_os = "linux")]
 mod linux;

@@ -1,15 +1,17 @@
 //! The daemon as its own binary.
 //!
-//! It exists for one reason: a release build on Windows can be a GUI-subsystem
-//! executable, so start-on-login leaves no console window behind for the life of
-//! the process. Debug builds keep the console subsystem, because that is where a
-//! startup failure can actually be read; the log catches the release case.
+//! It exists so that start-on-login leaves no console window behind for the
+//! life of the process: a GUI-subsystem executable on Windows in every build,
+//! debug included. `console::own()` keeps stderr writable when a terminal is
+//! there, so a startup failure can still be read during development, and the
+//! log is the record when there is no terminal at all.
 //! `myware-voice daemon` still works and is what a development build uses.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    myware_voice::console::own();
     match myware_voice::daemon::run_process() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

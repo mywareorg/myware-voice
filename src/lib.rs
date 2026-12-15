@@ -8,6 +8,7 @@ pub mod capture;
 pub mod chord;
 pub mod compat;
 pub mod config;
+pub mod console;
 pub mod daemon;
 pub mod dirs;
 pub mod history;
