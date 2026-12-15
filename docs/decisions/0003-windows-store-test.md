@@ -216,6 +216,37 @@ and the rule sharpens for BOTH apps: no button may be REQUIRED of the user --
 the happy path is zero-touch, and fallbacks (the CLI, a manual retry) may only
 exist beside it.
 
+## Amendment — 2026-12-15: shared group CI (myware-ci) for the signing chain
+
+Question asked, verbatim:
+
+> scribe also needs to implement the signing portion of the pipeline if it
+> hasn't been done already. Is there a way we can generalize this for the group
+> rather than application by application?
+
+Option chosen, verbatim: "A: shared repo + include (Recommended)".
+
+Shape: a public `mywareorg/myware-ci` repo holds `templates/windows-ci.yml`
+(`spec:inputs`: app name, stage glob, msix-or-not, scripts ref) and the
+generic scripts -- `sign-azure.ps1` (the SafeSign-PE + psign-MSIX engine with
+its pins and verify), `ci-windows-bootstrap.ps1`, and a parameterized
+`ci-sign-repair-fetch.ps1` (stage glob instead of the voice-hardcoded path).
+Consumers `include: {project: mywareorg/myware-ci, ref: v1, file:
+/templates/windows-ci.yml}` and fetch the scripts at the same pinned ref into
+their `scripts/` at job time, so existing call sites keep working unchanged;
+app-owned files (build-windows.ps1, make-msix.ps1) stay per repo. A CI/CD
+component can wrap the same template later without rework.
+
+Scribe's signing state at decision time (measured): the pre-campaign vintage --
+one monolithic windows-build job (so a signing retry recompiles), the broken
+dlib engine, the NTE_PERM-dead make-test-cert fallback, and the missing
+`dist/*.msix` artefact. Its migration is the first consumer application of
+myware-ci, and it waits for the scribe model-UX lane to land (two writers must
+not share the tree).
+
+Manual step (user): create the empty PUBLIC repo `mywareorg/myware-ci` on
+GitLab -- the desk token cannot create projects.
+
 ## Session record — 2026-12-14 (release mechanics + P4 recon)
 
 Appended while `v0.2.0-rc3` (pipeline 3198249403) queued behind rc2. Facts
