@@ -696,6 +696,17 @@ a fix.
   both. R5's sign-chain proof is done; R5 stays open only for the clean-box
   install test (publisher check, free run, and the dictation round-trip R4
   left pending).
+- Run 10 (2026-12-15) -- GREEN, the myware-ci consumer proof, and the first
+  fully green sign job of the campaign. The `include:` + inputs rendered, the
+  raw fetch pulled all four shared scripts at `myware-ci@v1`, the repair fetch
+  located the stage by glob (`-StageGlob 'dist/*-win-x64'`), and the shared
+  engine produced the COMPLETE set: 3 PEs and the MSIX all signed and
+  `signtool verify /pa`-verified (the MSIX verification carrying the AppxSIP
+  digest line and an RFC3161 timestamp), zip + both sidecars written, and
+  every artifact uploaded on the SUCCESS path -- with the install hint
+  (`Add-AppxPackage -Path ...voice-windows-x64.msix`) printed at the end.
+  This closes the myware-ci proof: the template is proven and myware-scribe's
+  migration (its 0004) is safe to exercise whenever scribe builds next.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
