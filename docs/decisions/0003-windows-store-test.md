@@ -533,8 +533,19 @@ a fix.
   with it. Known gap: SafeSign is third-party MIT code in the signing chain
   and its version is unpinned -- the run prints "safesign:" with the resolved
   version; pin it after the first green run.
-- Run 5 -- pending: the SafeSign run. Green means signed exes + zip + MSIX
-  (makeappx/MSIX packing stays unproven until it runs).
+- Run 5 (2026-12-15) -- died at the SafeSign INSTALL, with two independent
+  facts in hand: `dotnet tool install --global SafeSign` fails with "Settings
+  file 'DotnetToolSettings.xml' was not found in the package" (the `SafeSign`
+  NuGet package is not dotnet-tool-packaged -- an upstream packaging bug) and
+  this VM's `probe dotnet` showed 3.1/8/9 with NO .NET 10 (fleet image drift;
+  earlier VMs carried 10.0.16) against a net10.0 tool. Fix: the pinned Native
+  AOT release binary -- `safesign-1.4.0-win-x64.zip` (17,437,062 bytes, tag
+  v1.4.0, Authenticode signed) from GitHub Releases, size-checked and
+  `signtool verify /pa`-checked before it runs. That also closes the version
+  pin: the chain is now SafeSign 1.4.0 (third-party MIT -- the recorded gap
+  narrows to trusting that maintainer's code) plus `signtool verify /pa` as
+  the independent check.
+- Run 6 -- pending: the pinned-binary run.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 

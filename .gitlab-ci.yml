@@ -223,8 +223,8 @@ windows-sign:
   #      complete validation first (days to weeks), so start it early.
   #   2. An Entra app registration with a client secret, granted the
   #      "Artifact Signing Certificate Profile Signer" role on that account.
-  #   3. The signing tools: sign-azure.ps1 installs SafeSign per run from
-  #      nuget.org, and ci-windows-bootstrap.ps1 -Signing installs
+  #   3. The signing tools: sign-azure.ps1 downloads the pinned SafeSign v1.4.0
+  #      release binary, and ci-windows-bootstrap.ps1 -Signing installs
   #      Microsoft.Windows.SDK.BuildTools when signtool/makeappx/makepri are
   #      missing (signtool verifies, makeappx/makepri pack the MSIX).
   #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,

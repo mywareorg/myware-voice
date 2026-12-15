@@ -42,11 +42,12 @@
        account's own region URI, for example
        https://weu.codesigning.azure.net), AZURE_CODESIGN_ACCOUNT,
        AZURE_CODESIGN_PROFILE.
-    5. A .NET 10 runtime for SafeSign (the hosted image carries 3.1/8/9/10).
+    5. Nothing further: SafeSign's Native AOT binary needs no .NET runtime.
 
   Known gap (0003): SafeSign is third-party MIT software inside the signing
-  chain, and its version is not pinned yet -- the "safesign:" line below prints
-  what was installed so it can be pinned once the first green run names it.
+  chain. The binary is pinned to the v1.4.0 release and checked with
+  signtool verify /pa before it runs; the residual gap is trusting that
+  maintainer's code at all.
 
 .PARAMETER Files
   Files to sign, then verify.
@@ -156,23 +157,10 @@ foreach ($name in $values.Keys) {
 
 # --- sign-chain probes -------------------------------------------------------
 #
-# Cheap evidence for whatever fails next: the runtime the signer needs, the
-# runner's crypto rights, the credential, and reachability of the two service
-# hosts. None of them aborts the run except that the token is needed to sign
-# at all.
+# Cheap evidence for whatever fails next: the runner's crypto rights, the
+# credential, and reachability of the two service hosts. None of them aborts
+# the run except that the token is needed to sign at all.
 Write-Step "sign-chain probes"
-
-# SafeSign targets .NET 10 (the dlib's own prerequisite is a separate, older
-# question -- 0003). Print what is actually installed.
-if (Get-Command dotnet -ErrorAction SilentlyContinue) {
-    $eap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $runtimes = & dotnet --list-runtimes 2>$null
-    $ErrorActionPreference = $eap
-    Write-Host "probe dotnet: $(@($runtimes | Where-Object { $_ -match 'Microsoft\.NETCore\.App' }) -join '; ')"
-} else {
-    Write-Warn 'probe dotnet: dotnet not found; .NET runtimes unprobed'
-}
 
 # Store and key-container rights: this runner refuses user-store key creation
 # with NTE_PERM while the machine store is writable (0003). Worth having on
@@ -254,28 +242,44 @@ if ($curl) {
 
 # --- the signer ---------------------------------------------------------------
 #
-# SafeSign (MIT, github.com/glennawatson/SafeSign) speaks the service's REST
-# :sign API directly -- the signtool/dlib bridge it replaces is recorded broken
-# on this fleet in 0003. Known gap: third-party code in the signing chain and
-# an unpinned version; the "safesign:" line prints what was installed so it can
-# be pinned after the first green run.
-$safeSign = Get-Command safesign -ErrorAction SilentlyContinue
-if (-not $safeSign) {
-    $toolDir = Join-Path $env:USERPROFILE '.dotnet\tools'
-    $eap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    & dotnet tool install --global SafeSign | Out-Host
-    $ErrorActionPreference = $eap
-    if ($LASTEXITCODE -ne 0) { throw "dotnet tool install --global SafeSign failed with $LASTEXITCODE" }
-    $env:Path = "$toolDir;$env:Path"
-    $safeSign = Get-Command safesign -ErrorAction SilentlyContinue
-    if (-not $safeSign) { throw "safesign is not on PATH after dotnet tool install" }
+# SafeSign v1.4.0 (MIT, github.com/glennawatson/SafeSign) speaks the service's
+# REST :sign API directly -- the signtool/dlib bridge it replaces is recorded
+# broken on this fleet in 0003. The Native AOT release binary, pinned here:
+# the NuGet dotnet-tool packaging is broken (its DotnetToolSettings.xml is
+# missing -- measured 2026-12-15) and the fleet's .NET versions drift (some
+# VMs carry no .NET 10), so neither a tool install nor a framework-dependent
+# build is dependable. The archive is 17,437,062 bytes and the exe inside is
+# Authenticode signed; its size and signtool verify /pa are checked before it
+# ever runs.
+$toolDir = Join-Path $env:TEMP 'safesign-1.4.0'
+$safeExe = Join-Path $toolDir 'safesign.exe'
+if (-not (Test-Path -LiteralPath $safeExe)) {
+    $zip = Join-Path $env:TEMP 'safesign-1.4.0-win-x64.zip'
+    Invoke-WebRequest -UseBasicParsing `
+        -Uri 'https://github.com/glennawatson/SafeSign/releases/download/v1.4.0/safesign-1.4.0-win-x64.zip' `
+        -OutFile $zip
+    if ((Get-Item -LiteralPath $zip).Length -ne 17437062) {
+        throw 'safesign-1.4.0-win-x64.zip is not the expected size (17437062 bytes); refusing to expand it'
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $toolDir -Force
+    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
 }
+if (-not (Test-Path -LiteralPath $safeExe)) {
+    $nested = @(Get-ChildItem -LiteralPath $toolDir -Recurse -Filter 'safesign*.exe' -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName)
+    if ($nested.Count -gt 0) { $safeExe = $nested[0] }
+}
+if (-not (Test-Path -LiteralPath $safeExe)) {
+    throw 'safesign.exe not found after expanding safesign-1.4.0-win-x64.zip from the SafeSign v1.4.0 release'
+}
+Write-Host "safesign: $safeExe (pinned 1.4.0)"
 $eap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-$toolVersion = & dotnet tool list --global 2>$null | Select-String -Pattern 'SafeSign'
+& $signtool verify /pa $safeExe 2>$null | Out-Null
 $ErrorActionPreference = $eap
-Write-Host "safesign: $toolVersion"
+if ($LASTEXITCODE -ne 0) {
+    throw 'the downloaded safesign.exe does not verify (/pa); refusing to run it'
+}
 
 if (-not $signingToken) {
     throw 'no codesigning token (see the probe token lines above); refusing to sign unauthenticated'
@@ -294,7 +298,7 @@ $safeArgs = @('sign') + $resolved + @(
     '--timestamp-url', 'http://timestamp.acs.microsoft.com',
     '--timestamp-hash', 'SHA256',
     '-d', $Description)
-& safesign @safeArgs | Out-Host
+& $safeExe @safeArgs | Out-Host
 if ($LASTEXITCODE -ne 0) {
     throw "safesign sign failed with $LASTEXITCODE. Its output above carries the :sign operation status; service-side causes are listed at learn.microsoft.com/azure/artifact-signing/faq"
 }
