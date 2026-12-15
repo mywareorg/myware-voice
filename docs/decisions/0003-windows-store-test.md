@@ -495,6 +495,17 @@ a fix.
   Fix: `scripts/*.ps1` purged to pure ASCII (asserted:
   `grep -lP '[^\x00-\x7F]' scripts/*.ps1` = no output) and AGENTS.md now
   carries the ASCII rule for scripts.
+- Run 4, attempt 3 (2026-12-15) -- the fetch fixes proved out (digits guard +
+  `-File` semantics: clean `stage:` line, instant stop at the real error) and
+  the run died one layer later: `ArtifactSigningClientTools.msi exited with
+  1603` (ERROR_INSTALL_FAILURE) in a step that installed fine in the four
+  prior runs. Generic Windows Installer failure, flaky on a fresh autoscaled
+  VM -- classically another installer (first-boot servicing, Windows Update)
+  holding the MSI mutex; the competing reading, that the fixed download URL's
+  MSI content changed, is only distinguishable from the msiexec verbose log,
+  which was not captured. Fix: `ci-windows-bootstrap.ps1` retries the install
+  3x (15s apart), logs with `/l*v`, and on final failure prints the log tail
+  -- so a persistent 1603 names its cause.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 

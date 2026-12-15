@@ -168,20 +168,41 @@ function Install-ArtifactSigningClientTools {
     # %LOCALAPPDATA%\Microsoft\MicrosoftArtifactSigningClientTools.
     Say 'installing the Artifact Signing Client Tools'
     $msi = 'ArtifactSigningClientTools.msi'
+    $msiLog = 'artifact-signing-client-tools.log'
     Invoke-WebRequest -UseBasicParsing `
         -Uri 'https://download.microsoft.com/download/70ad2c3b-761f-4aa9-a9de-e7405aa2b4c1/ArtifactSigningClientTools.msi' `
         -OutFile (Join-Path $env:TEMP $msi)
-    Push-Location $env:TEMP
-    try {
-        $process = Start-Process -FilePath 'msiexec.exe' `
-            -ArgumentList '/i', $msi, '/quiet', '/norestart' -Wait -PassThru
-        if ($process.ExitCode -notin 0, 3010) {
-            throw "ArtifactSigningClientTools.msi exited with $($process.ExitCode)"
+    # 1603 (ERROR_INSTALL_FAILURE) is the generic Windows Installer failure and
+    # is usually transient on a fresh VM: another installer (first-boot
+    # servicing, Windows Update) holds the MSI mutex. Retry before believing
+    # it (0003, Run 4 attempt 3), and log verbosely so a persistent failure
+    # names its real cause instead of a bare 1603.
+    $exitCode = $null
+    foreach ($attempt in 1, 2, 3) {
+        Push-Location $env:TEMP
+        try {
+            $process = Start-Process -FilePath 'msiexec.exe' `
+                -ArgumentList '/i', $msi, '/quiet', '/norestart', '/l*v', $msiLog `
+                -Wait -PassThru
+        } finally {
+            Pop-Location
         }
-    } finally {
-        Pop-Location
-        Remove-Item -LiteralPath (Join-Path $env:TEMP $msi) -Force -ErrorAction SilentlyContinue
+        $exitCode = $process.ExitCode
+        if ($exitCode -in 0, 3010) { break }
+        Say "ArtifactSigningClientTools.msi attempt $attempt exited with $exitCode"
+        if ($attempt -ne 3) { Start-Sleep -Seconds 15 }
     }
+    if ($exitCode -notin 0, 3010) {
+        $fullLog = Join-Path $env:TEMP $msiLog
+        if (Test-Path -LiteralPath $fullLog) {
+            Say 'msiexec verbose log tail:'
+            Get-Content -LiteralPath $fullLog -Tail 40 | ForEach-Object { Write-Host "  $_" }
+        }
+        Remove-Item -LiteralPath (Join-Path $env:TEMP $msi), $fullLog -Force -ErrorAction SilentlyContinue
+        throw "ArtifactSigningClientTools.msi exited with $exitCode after 3 attempts"
+    }
+    Remove-Item -LiteralPath (Join-Path $env:TEMP $msi), (Join-Path $env:TEMP $msiLog) `
+        -Force -ErrorAction SilentlyContinue
 
     $dlib = Find-ArtifactSigningDlib
     if (-not $dlib) {
