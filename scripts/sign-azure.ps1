@@ -4,17 +4,18 @@
   Sign files with Azure Trusted Signing (Artifact Signing) and verify them.
 
 .DESCRIPTION
-  Signing goes through SafeSign's REST provider, not through signtool's dlib.
-  The signtool <-> Azure.CodeSigning.Dlib.dll bridge fails on the hosted
-  Windows runner with a per-file "SignTool Error: Access is denied.", while the
-  same identity, account and profile are accepted over the service's own REST
+  Signing goes through REST signers, not through signtool's dlib. The
+  signtool <-> Azure.CodeSigning.Dlib.dll bridge fails on the hosted Windows
+  runner with a per-file "SignTool Error: Access is denied.", while the same
+  identity, account and profile are accepted over the service's own REST
   :sign operation (0003: "probe rest sign: HTTP 202 accepted" measured against
-  three separate bridge failures). SafeSign submits the digest to the
-  data-plane CertificateProfileOperations_Sign API, embeds the returned PKCS#7
-  and replaces the file only after the signature verifies. signtool then
-  checks every result with verify /pa -- Microsoft's own verifier as the
-  independent second opinion -- and the MSIX install later compares the
-  publisher against packaging/identity.json.
+  three separate bridge failures). PE files go through SafeSign, MSIX/AppX
+  through psign-tool portable (SafeSign's MSIX parser rejects makeappx's
+  package layout -- 0003, Run 6). Both submit the digest to the data-plane
+  CertificateProfileOperations_Sign API and embed the returned PKCS#7.
+  signtool then checks every result with verify /pa -- Microsoft's own
+  verifier as the independent second opinion -- and the MSIX install later
+  compares the publisher against packaging/identity.json.
 
   Signing is idempotent: if signtool verify /pa already passes on every file
   (for example a retried CI signing job against artefacts that were signed
@@ -44,10 +45,10 @@
        AZURE_CODESIGN_PROFILE.
     5. Nothing further: SafeSign's Native AOT binary needs no .NET runtime.
 
-  Known gap (0003): SafeSign is third-party MIT software inside the signing
-  chain. The binary is pinned to the v1.4.0 release and checked with
-  signtool verify /pa before it runs; the residual gap is trusting that
-  maintainer's code at all.
+  Known gap (0003): both signers are third-party software inside the signing
+  chain. SafeSign v1.4.0 is pinned and Authenticode-checked with
+  signtool verify /pa before it runs; psign-tool v0.11.0 is pinned by the
+  release's sha256. The residual gap is trusting those maintainers' code.
 
 .PARAMETER Files
   Files to sign, then verify.
@@ -240,67 +241,121 @@ if ($curl) {
     Write-Warn 'probe net: curl.exe not found; reachability unprobed'
 }
 
-# --- the signer ---------------------------------------------------------------
+# --- the signers ---------------------------------------------------------------
 #
-# SafeSign v1.4.0 (MIT, github.com/glennawatson/SafeSign) speaks the service's
-# REST :sign API directly -- the signtool/dlib bridge it replaces is recorded
-# broken on this fleet in 0003. The Native AOT release binary, pinned here:
-# the NuGet dotnet-tool packaging is broken (its DotnetToolSettings.xml is
-# missing -- measured 2026-12-15) and the fleet's .NET versions drift (some
-# VMs carry no .NET 10), so neither a tool install nor a framework-dependent
-# build is dependable. The archive is 17,437,062 bytes and the exe inside is
-# Authenticode signed; its size and signtool verify /pa are checked before it
-# ever runs.
-$toolDir = Join-Path $env:TEMP 'safesign-1.4.0'
-$safeExe = Join-Path $toolDir 'safesign.exe'
-if (-not (Test-Path -LiteralPath $safeExe)) {
-    $zip = Join-Path $env:TEMP 'safesign-1.4.0-win-x64.zip'
-    Invoke-WebRequest -UseBasicParsing `
-        -Uri 'https://github.com/glennawatson/SafeSign/releases/download/v1.4.0/safesign-1.4.0-win-x64.zip' `
-        -OutFile $zip
-    if ((Get-Item -LiteralPath $zip).Length -ne 17437062) {
-        throw 'safesign-1.4.0-win-x64.zip is not the expected size (17437062 bytes); refusing to expand it'
-    }
-    Expand-Archive -LiteralPath $zip -DestinationPath $toolDir -Force
-    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
-}
-if (-not (Test-Path -LiteralPath $safeExe)) {
-    $nested = @(Get-ChildItem -LiteralPath $toolDir -Recurse -Filter 'safesign*.exe' -ErrorAction SilentlyContinue |
-        Select-Object -First 1 -ExpandProperty FullName)
-    if ($nested.Count -gt 0) { $safeExe = $nested[0] }
-}
-if (-not (Test-Path -LiteralPath $safeExe)) {
-    throw 'safesign.exe not found after expanding safesign-1.4.0-win-x64.zip from the SafeSign v1.4.0 release'
-}
-Write-Host "safesign: $safeExe (pinned 1.4.0)"
-$eap = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-& $signtool verify /pa $safeExe 2>$null | Out-Null
-$ErrorActionPreference = $eap
-if ($LASTEXITCODE -ne 0) {
-    throw 'the downloaded safesign.exe does not verify (/pa); refusing to run it'
-}
+# Engine split: PE goes through SafeSign v1.4.0 (MIT,
+# github.com/glennawatson/SafeSign), proven here (3/3 signed and
+# signtool-verified); MSIX/AppX goes through psign-tool 0.11.0
+# (github.com/Devolutions/psign) -- SafeSign 1.4.0's MSIX parser rejects
+# makeappx's package layout ("Invalid ZIP local file header for
+# 'AppxBlockMap.xml'", 0003 Run 6, unreported upstream) and psign's portable
+# signer is built for exactly this case: flat MSIX over the same REST :sign
+# with makeappx-parity zip handling. Both speak the data-plane
+# CertificateProfileOperations_Sign API directly -- the signtool/dlib bridge
+# they replace is recorded broken on this fleet in 0003.
+#
+# Pins and trust anchors: SafeSign's Native AOT release binary (archive
+# 17,437,062 bytes) is Authenticode signed and signtool-verified before it
+# runs; psign-tool is pinned by the sha256 in the release's checksums.txt.
+# Known gap: third-party code in the signing chain either way.
+$appxPattern = '\.(msix|appx|msixbundle|appxbundle)$'
+$appxFiles = @($resolved | Where-Object { $_ -match $appxPattern })
+$peFiles = @($resolved | Where-Object { $_ -notmatch $appxPattern })
 
 if (-not $signingToken) {
     throw 'no codesigning token (see the probe token lines above); refusing to sign unauthenticated'
 }
 
-# The client secret stays off the command line: the token probe above minted a
-# short-lived codesigning token and it rides as one provider option.
-Write-Step "signing with Azure Trusted Signing via SafeSign REST ($profile)"
-$safeArgs = @('sign') + $resolved + @(
-    '--provider', 'azure-artifact-signing',
-    '-o', "endpoint=$endpointRoot",
-    '-o', "account-name=$account",
-    '-o', "profile-name=$profile",
-    '-o', "access-token=$signingToken",
-    '--hash', 'SHA256',
-    '--timestamp-url', 'http://timestamp.acs.microsoft.com',
-    '--timestamp-hash', 'SHA256',
-    '-d', $Description)
-& $safeExe @safeArgs | Out-Host
-if ($LASTEXITCODE -ne 0) {
-    throw "safesign sign failed with $LASTEXITCODE. Its output above carries the :sign operation status; service-side causes are listed at learn.microsoft.com/azure/artifact-signing/faq"
+if ($peFiles.Count -gt 0) {
+    $toolDir = Join-Path $env:TEMP 'safesign-1.4.0'
+    $safeExe = Join-Path $toolDir 'safesign.exe'
+    if (-not (Test-Path -LiteralPath $safeExe)) {
+        $zip = Join-Path $env:TEMP 'safesign-1.4.0-win-x64.zip'
+        Invoke-WebRequest -UseBasicParsing `
+            -Uri 'https://github.com/glennawatson/SafeSign/releases/download/v1.4.0/safesign-1.4.0-win-x64.zip' `
+            -OutFile $zip
+        if ((Get-Item -LiteralPath $zip).Length -ne 17437062) {
+            throw 'safesign-1.4.0-win-x64.zip is not the expected size (17437062 bytes); refusing to expand it'
+        }
+        Expand-Archive -LiteralPath $zip -DestinationPath $toolDir -Force
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    }
+    if (-not (Test-Path -LiteralPath $safeExe)) {
+        $nested = @(Get-ChildItem -LiteralPath $toolDir -Recurse -Filter 'safesign*.exe' -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName)
+        if ($nested.Count -gt 0) { $safeExe = $nested[0] }
+    }
+    if (-not (Test-Path -LiteralPath $safeExe)) {
+        throw 'safesign.exe not found after expanding safesign-1.4.0-win-x64.zip from the SafeSign v1.4.0 release'
+    }
+    Write-Host "safesign: $safeExe (pinned 1.4.0)"
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $signtool verify /pa $safeExe 2>$null | Out-Null
+    $ErrorActionPreference = $eap
+    if ($LASTEXITCODE -ne 0) {
+        throw 'the downloaded safesign.exe does not verify (/pa); refusing to run it'
+    }
+
+    # The client secret stays off the command line: the token probe above minted
+    # a short-lived codesigning token and it rides as one provider option.
+    Write-Step "signing PE files with Azure Trusted Signing via SafeSign REST ($profile)"
+    $safeArgs = @('sign') + $peFiles + @(
+        '--provider', 'azure-artifact-signing',
+        '-o', "endpoint=$endpointRoot",
+        '-o', "account-name=$account",
+        '-o', "profile-name=$profile",
+        '-o', "access-token=$signingToken",
+        '--hash', 'SHA256',
+        '--timestamp-url', 'http://timestamp.acs.microsoft.com',
+        '--timestamp-hash', 'SHA256',
+        '-d', $Description)
+    & $safeExe @safeArgs | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "safesign sign failed with $LASTEXITCODE. Its output above carries the :sign operation status; service-side causes are listed at learn.microsoft.com/azure/artifact-signing/faq"
+    }
+}
+
+if ($appxFiles.Count -gt 0) {
+    $toolDir = Join-Path $env:TEMP 'psign-tool-0.11.0'
+    $psignExe = Join-Path $toolDir 'psign-tool.exe'
+    if (-not (Test-Path -LiteralPath $psignExe)) {
+        $zip = Join-Path $env:TEMP 'psign-tool-windows-x64.zip'
+        Invoke-WebRequest -UseBasicParsing `
+            -Uri 'https://github.com/Devolutions/psign/releases/download/v0.11.0/psign-tool-windows-x64.zip' `
+            -OutFile $zip
+        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($hash -ne 'bf124cd6db1103e069598931fbe6bd8bbb82ddad8839f04abe01aec079b24c3e') {
+            throw "psign-tool-windows-x64.zip sha256 is $hash, expected bf124cd6db1103e069598931fbe6bd8bbb82ddad8839f04abe01aec079b24c3e; refusing to expand it"
+        }
+        Expand-Archive -LiteralPath $zip -DestinationPath $toolDir -Force
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    }
+    if (-not (Test-Path -LiteralPath $psignExe)) {
+        $nested = @(Get-ChildItem -LiteralPath $toolDir -Recurse -Filter 'psign-tool*.exe' -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName)
+        if ($nested.Count -gt 0) { $psignExe = $nested[0] }
+    }
+    if (-not (Test-Path -LiteralPath $psignExe)) {
+        throw 'psign-tool.exe not found after expanding psign-tool-windows-x64.zip from the psign v0.11.0 release'
+    }
+    Write-Host "psign-tool: $psignExe (pinned 0.11.0, sha256-verified)"
+
+    Write-Step "signing MSIX with Azure Trusted Signing via psign-tool REST ($profile)"
+    foreach ($file in $appxFiles) {
+        $psignArgs = @('--mode', 'portable', 'sign',
+            '--artifact-signing-endpoint', $endpointRoot,
+            '--artifact-signing-account-name', $account,
+            '--artifact-signing-profile-name', $profile,
+            '--artifact-signing-access-token', $signingToken,
+            '--timestamp-url', 'http://timestamp.acs.microsoft.com/',
+            '--timestamp-hash', 'sha256',
+            '--digest', 'sha256', $file)
+        & $psignExe @psignArgs | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "psign-tool sign failed with $LASTEXITCODE on $file. Its output above carries the :sign operation status; service-side causes are listed at learn.microsoft.com/azure/artifact-signing/faq"
+        }
+    }
 }
 
 # /pa checks against machine policy, which is what Add-AppxPackage uses.

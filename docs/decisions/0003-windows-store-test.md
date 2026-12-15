@@ -545,7 +545,34 @@ a fix.
   pin: the chain is now SafeSign 1.4.0 (third-party MIT -- the recorded gap
   narrows to trusting that maintainer's code) plus `signtool verify /pa` as
   the independent check.
-- Run 6 -- pending: the pinned-binary run.
+- Run 6 (2026-12-15) -- the pinned SafeSign binary worked and the chain went
+  ~95% green: all 3 PEs SIGNED (PE, azure-artifact-signing, SHA256) and
+  `signtool verify /pa` VERIFIED 3/3 (chain Microsoft Identity Verification
+  Root CA 2020 -> Microsoft ID Verified Code Signing PCA 2021 -> Microsoft ID
+  Verified CS AOC CA 03 -> Sean Wu, the 3-day cert expiring 2026-12-17, RFC3161
+  timestamp via Microsoft Public RSA Time Stamping Authority);
+  `voice-windows-x64.zip` + sidecar written; package-msix.ps1 ran END-TO-END
+  for the first time (makepri, makeappx 32 files, unpack-verify 33 files,
+  SHA-256 6613469c...) and the artifacts uploaded on the failure path (zip 1,
+  sha256 2, msix 1 -- the signed zip is downloadable from that run). One
+  failure left: SafeSign's MSIX parser rejects the makeappx package --
+  `error: Invalid ZIP local file header for 'AppxBlockMap.xml'` -- the msix
+  went out packed but UNSIGNED. The bug is unreported upstream (SafeSign's
+  open issues are renovate/VSIX only); the package itself is canonical enough
+  for Windows (makeappx's own unpack-verify passes) and the suspect is
+  SafeSign 1.4.0's "ZIP64 directory bounds" strictness against makeappx's
+  ZIP64-extra-field-happy local headers (the jsign/osslsigncode threads
+  document how non-canonical appx zips are). Engine decision (user; offered
+  hybrid / all-psign / SafeSign-1.2.0 gamble): "Hybrid: psign for MSIX".
+  psign-tool v0.11.0 (Devolutions) ships prebuilt `psign-tool-windows-x64.zip`
+  + checksums.txt (sha256 bf124cd6db1103e069598931fbe6bd8bbb82ddad8839f04abe01aec079b24c3e),
+  needs no runtime, and its portable signer's core case is flat MSIX over the
+  same REST :sign with makeappx-parity zip handling. Landed: engine split in
+  sign-azure.ps1 (PE -> SafeSign as proven, MSIX/AppX -> psign-tool pinned by
+  sha256), each tool's download gated to the files it actually signs. Known
+  gap updated: two third-party signers in the chain, each pinned and checked.
+- Run 7 -- pending: the hybrid run. Green means the full set: signed exes,
+  signed msix, zip + sidecars, uploaded on the success path.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
