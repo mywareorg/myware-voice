@@ -31,6 +31,15 @@
   belongs in Markdown only. Check with
   `grep -lP '[^\x00-\x7F]' scripts/*.ps1` (no output = clean).
 
+- **A green `package-msix.ps1` can still hand you an uninstallable MSIX.** When
+  Azure Trusted Signing is not configured and there is no `$PfxPath`, it falls
+  back to `Write-Warn "UNSIGNED MSIX: ..."` and carries on, exiting 0. The
+  `throw` only fires when a signature is required (`-RequireSignature`, or a
+  `CI_COMMIT_TAG`). Before writing copy that tells buyers the package installs
+  with no certificate step, prove the signature on the actual bytes:
+  `unzip -l <msix> | grep AppxSignature.p7x` must find it, and the CI log must
+  show `Signed: ...\voice-windows-x64.msix`, not the fallback warning.
+
 ## This app
 
 A background daemon, not a window. The compositor owns the keybind; the daemon

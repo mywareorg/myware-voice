@@ -109,6 +109,13 @@ if ($NoCertificate) {
     # gets a mismatch.
     $hash = (Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $msix -Leaf)" | Set-Content -Path "$msix.sha256" -Encoding ASCII
+
+    # A package that is not signed installs nowhere. sign-azure.ps1 can return
+    # without having signed, so assert it here, on the release machine.
+    $signed = Get-AuthenticodeSignature -FilePath $msix
+    if (-not $signed.SignerCertificate) {
+        throw "sign-azure.ps1 returned but $msix is not signed"
+    }
 } elseif (Test-Path -LiteralPath $PfxPath) {
     Write-Step "packing and signing with $PfxPath"
     & (Join-Path $PSScriptRoot "make-msix.ps1") -Stage $stage -Name $name -Version $version -OutDir $OutDir `
