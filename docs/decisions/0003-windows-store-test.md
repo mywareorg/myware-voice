@@ -119,8 +119,9 @@ instead and main waits for that merge.
 7. **R7 — P4 licence-key test + store publish chain** — releases.json digests →
    publish-release.mjs → npm run deploy → smoke.
 
-Current phase: **R5 in progress** (R1–R4 closed; R5 = repair-run sign-chain
-proof + install test; R6 = versioned compile; R7 = P4 + publish).
+Current phase: **R5 in progress** (R1-R4 closed; R5's sign-chain proof DONE
+2026-12-15 via the repair loop's Run 9 -- only the clean-box install test is
+left in R5; R6 = versioned compile; R7 = P4 + publish).
 
 ## Progress
 
@@ -600,9 +601,18 @@ a fix.
   publisher is byte-for-byte `CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc,
   C=US`, the subject Runs 6-8's `signtool verify` prints, and make-msix.ps1
   renders the AppxManifest `Publisher` from that one field (single source).
-- Run 9 -- pending: same inputs. Expect the msix signed (that signature has no
-  description slot on the portable route) and the full artifact set on the
-  success path.
+- Run 9 (2026-12-15) -- GREEN. The full chain works end-to-end on the hosted
+  Windows runner: 3 PEs signed (SafeSign REST) and `signtool verify /pa` 3/3,
+  MSIX signed (psign-tool portable REST, the documented native-shaped subset
+  plus `--artifact-signing-correlation-id`), sidecars written, and every
+  artifact uploaded on the success path. The campaign's original blocker --
+  "we are blocked by windows code signing in the gitlab pipeline" -- is
+  CLOSED. Engine of record: SafeSign v1.4.0 for PE (size-pinned,
+  Authenticode-verified before use) + psign-tool v0.11.0 for MSIX/AppX
+  (sha256-pinned), with `signtool verify /pa` as the independent check over
+  both. R5's sign-chain proof is done; R5 stays open only for the clean-box
+  install test (publisher check, free run, and the dictation round-trip R4
+  left pending).
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
