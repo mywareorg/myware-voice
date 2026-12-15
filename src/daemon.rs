@@ -126,7 +126,9 @@ fn spawn_model_download(dir: PathBuf, problem: String, status: Arc<Mutex<Status>
             }
         });
     if let Err(error) = spawned {
-        note_error(&format!("model: could not start the download thread: {error}"));
+        note_error(&format!(
+            "model: could not start the download thread: {error}"
+        ));
         if !fake_delivery() {
             inject::notify("MyWare Voice has no model", &problem);
         }

@@ -195,16 +195,52 @@ mod tests {
         );
     }
 
+    /// The crate version as three dotted numbers, so an assertion can move
+    /// with the release instead of pinning one. The literals that were here
+    /// said `0.2.1` was newer than `0.2.1` the moment the crate version
+    /// reached it, and `windows-build` went red with no product change at all.
+    fn current() -> Vec<u64> {
+        let mut parts = parts(VERSION).expect("the crate version is dotted numbers");
+        parts.resize(3, 0);
+        parts
+    }
+
+    fn dotted(mut version: Vec<u64>) -> String {
+        version.resize(3, 0);
+        version
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
     #[test]
-    fn a_newer_manifest_version_is_recognised() {
-        assert_eq!(is_newer("0.3.0"), Some(true));
-        assert_eq!(is_newer("1.0.0"), Some(true));
-        assert_eq!(is_newer("0.2.1"), Some(true));
-        assert_eq!(is_newer("0.2.0"), Some(false));
-        assert_eq!(is_newer("0.1.9"), Some(false));
-        // Missing trailing parts count as zero.
-        assert_eq!(is_newer("0.2"), Some(false));
-        assert_eq!(is_newer("0.3"), Some(true));
+    fn a_later_version_is_recognised_as_newer() {
+        let now = current();
+        for index in 0..now.len() {
+            let mut later = now.clone();
+            later[index] += 1;
+            assert_eq!(is_newer(&dotted(later)), Some(true), "part {index}");
+        }
+    }
+
+    #[test]
+    fn this_version_and_an_earlier_one_are_not_newer() {
+        let now = current();
+        assert_eq!(is_newer(VERSION), Some(false));
+        assert_eq!(is_newer(&dotted(now.clone())), Some(false));
+        let mut earlier = now.clone();
+        earlier[2] = now[2].saturating_sub(1);
+        assert_eq!(is_newer(&dotted(earlier)), Some(false));
+    }
+
+    #[test]
+    fn missing_trailing_parts_count_as_zero() {
+        let now = current();
+        // Two parts read as this version with a zero patch: never newer than
+        // this build, while a greater minor still wins across the shorter form.
+        assert_eq!(is_newer(&format!("{}.{}", now[0], now[1])), Some(false));
+        assert_eq!(is_newer(&format!("{}.{}", now[0], now[1] + 1)), Some(true));
     }
 
     #[test]

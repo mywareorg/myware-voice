@@ -361,10 +361,7 @@ impl Downloading {
     pub fn label(&self) -> String {
         match self.percent() {
             Some(percent) => format!("Downloading model -- {percent}%"),
-            None => format!(
-                "Downloading model -- {} MiB so far",
-                self.done / (1 << 20)
-            ),
+            None => format!("Downloading model -- {} MiB so far", self.done / (1 << 20)),
         }
     }
 }
@@ -587,7 +584,6 @@ fn download_with(lock: &Lock, dir: &Path, progress: &mut dyn FnMut(&str)) -> Res
     }
     Ok((fetched, total_bytes))
 }
-
 
 /// One file, up to three transfers: primary resumed, primary fresh, fallback
 /// fresh. Every attempt is checked against the same pinned hash, including the

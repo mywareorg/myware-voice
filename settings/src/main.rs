@@ -69,7 +69,9 @@ fn ensure_daemon() {
         return;
     }
     let Some(path) = sibling_exe("myware-voice-daemon") else {
-        myware_voice::log::error("settings: myware-voice-daemon is not installed beside this window");
+        myware_voice::log::error(
+            "settings: myware-voice-daemon is not installed beside this window",
+        );
         return;
     };
 
