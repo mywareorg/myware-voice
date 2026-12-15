@@ -206,6 +206,16 @@ Windows box, the smoke now exercising the auto-download and one dictation
 round-trip (which also closes R4's residual). rc3's rehearsal artefacts stay
 valid as the sign-chain proof (Run 9); the release artefacts come from R6.
 
+Cross-repo extension (user wording, verbatim, 2026-12-15):
+
+> This should also be the behavior for scribe. The user should not have to
+> interact with the app additionally by pressing a button to install
+
+So the same auto-download-with-progress behavior is required in myware-scribe,
+and the rule sharpens for BOTH apps: no button may be REQUIRED of the user --
+the happy path is zero-touch, and fallbacks (the CLI, a manual retry) may only
+exist beside it.
+
 ## Session record — 2026-12-14 (release mechanics + P4 recon)
 
 Appended while `v0.2.0-rc3` (pipeline 3198249403) queued behind rc2. Facts
