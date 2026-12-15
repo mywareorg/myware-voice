@@ -1,6 +1,6 @@
 [package]
 name = "myware-voice-settings"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Settings window for myware-voice."
 license = "LGPL-2.1-only"
