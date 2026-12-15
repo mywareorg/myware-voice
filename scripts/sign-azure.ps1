@@ -343,10 +343,12 @@ if ($appxFiles.Count -gt 0) {
 
     # psign's flag names come from Devolutions/psign src/cli.rs (clap derive):
     # --timestamp-digest is the RFC3161 digest (/td) and is REQUIRED alongside
-    # --timestamp-url, --description is native /d, and the correlation id is
-    # what a support ticket needs to find the attempt in the service log. (A
-    # first attempt passed SafeSign's --timestamp-hash name here and was
-    # rejected -- 0003, Run 7.)
+    # --timestamp-url. The portable route REJECTS --d/--description for this
+    # provider (reject_string_option in src/portable_sign.rs; the PE
+    # signatures carry the description instead), so it is deliberately absent
+    # here, and the correlation id is a first-class artifact-signing option --
+    # what a support ticket needs to find the attempt in the service log.
+    # Flag-name and flag-set lessons from 0003, Runs 7-8.
     $correlation = ''
     if ($env:CI_JOB_ID) { $correlation = "gitlab-$($env:CI_PIPELINE_ID)-$($env:CI_JOB_ID)" }
     Write-Step "signing MSIX with Azure Trusted Signing via psign-tool REST ($profile)"
@@ -358,8 +360,7 @@ if ($appxFiles.Count -gt 0) {
             '--artifact-signing-access-token', $signingToken,
             '--timestamp-url', 'http://timestamp.acs.microsoft.com/',
             '--timestamp-digest', 'sha256',
-            '--digest', 'sha256',
-            '--description', $Description)
+            '--digest', 'sha256')
         if ($correlation) { $psignArgs += @('--artifact-signing-correlation-id', $correlation) }
         $psignArgs += $file
         & $psignExe @psignArgs | Out-Host

@@ -585,8 +585,24 @@ a fix.
   -- both now passed, restoring the description and the support-ticket hook
   on the MSIX path. Note: psign REQUIRES `--timestamp-digest` alongside
   `--timestamp-url` for RFC3161 stamping.
-- Run 8 -- pending: same inputs. Expect the msix signed and the full artifact
-  set on the success path.
+- Run 8 (2026-12-15) -- same picture one layer further in: PEs signed +
+  verified 3/3, zip + sidecar, MSIX packed + unpack-verified (33 files,
+  SHA-256 a99aa2a0...), psign's flags all parsed this time, and the portable
+  route then rejected `--d/--description` at its compatibility gate ("portable
+  sign does not support --d/--description ... Azure Artifact Signing supports
+  its documented native-shaped subset", exit 1). Lesson recorded: a flag can
+  EXIST in the CLI (src/cli.rs) and still be rejected per route+provider --
+  verify the reject list (src/portable_sign.rs), not just the arg
+  definitions. `--artifact-signing-correlation-id` is a first-class option and
+  stays. Also cross-checked against Learn's FAQ this round (user-directed):
+  its documented MSIX failure (0x8007000b -- publisher in the manifest !=
+  certificate subject) is pre-excluded -- `packaging/identity.json`'s
+  publisher is byte-for-byte `CN=Sean Wu, O=Sean Wu, L=Hendersonville, S=nc,
+  C=US`, the subject Runs 6-8's `signtool verify` prints, and make-msix.ps1
+  renders the AppxManifest `Publisher` from that one field (single source).
+- Run 9 -- pending: same inputs. Expect the msix signed (that signature has no
+  description slot on the portable route) and the full artifact set on the
+  success path.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
