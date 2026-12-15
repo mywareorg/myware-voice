@@ -249,7 +249,7 @@ fn refresh_lock(baked: &Lock, manifest: &str) -> Lock {
         "myware-voice-{manifest}.{}.part",
         std::process::id()
     ));
-    let fetched = std::process::Command::new("curl")
+    let fetched = crate::console::silent_command("curl")
         .args(["-fsSL", "--retry", "2", "--max-time", "30", "-o"])
         .arg(&path)
         .arg(&url)
@@ -524,7 +524,7 @@ fn expected_bytes(files: &[&LockedFile], base: &str, fallback: Option<&str>) -> 
 /// The `Content-Length` of the response that would be sent, if the server gives
 /// one. A redirect chain answers once per hop and the last is the object.
 fn content_length(url: &str) -> Option<u64> {
-    let output = std::process::Command::new("curl")
+    let output = crate::console::silent_command("curl")
         .args(["-fsSIL", "--max-time", "10"])
         .arg(url)
         .output()
@@ -644,7 +644,7 @@ fn fetch_file(
 }
 
 fn transfer(url: &str, part: &Path, resume: bool) -> Result<()> {
-    let mut command = std::process::Command::new("curl");
+    let mut command = crate::console::silent_command("curl");
     command.args(["-fSL", "--retry", "3"]);
     if resume {
         command.args(["--continue-at", "-"]);

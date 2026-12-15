@@ -117,7 +117,7 @@ fn play_with_player(path: &Path) -> Result<(), String> {
         return Ok(());
     };
 
-    let mut child = std::process::Command::new(player)
+    let mut child = crate::console::silent_command(player)
         .arg(path)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

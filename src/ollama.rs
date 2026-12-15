@@ -23,7 +23,7 @@
 //! consumes the text, not to the transport.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -318,7 +318,7 @@ impl Client {
 
     fn request(&self, path: &str, body: Option<&str>) -> Result<String> {
         let url = format!("{}{path}", self.base);
-        let mut curl = Command::new("curl");
+        let mut curl = crate::console::silent_command("curl");
         curl.args([
             "--silent",
             "--show-error",

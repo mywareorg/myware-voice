@@ -12,7 +12,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde::Deserialize;
 
@@ -195,7 +195,7 @@ pub(crate) fn request(
     body: Option<&str>,
     missing_curl: &str,
 ) -> Result<(u16, String), String> {
-    let mut command = Command::new("curl");
+    let mut command = crate::console::silent_command("curl");
     command.args([
         "--silent",
         "--show-error",

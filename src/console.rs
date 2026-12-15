@@ -19,6 +19,35 @@ pub fn own() {
     platform::own();
 }
 
+/// A `Command` that will never open a terminal window.
+///
+/// `own()` covers this process. It says nothing about its CHILDREN, and that
+/// gap is visible: `curl` is the transport for the model download, token
+/// redemption and ollama, and curl.exe is a console application. Windows gives
+/// a console child of a GUI parent its own brand-new console window, so a
+/// background model download popped a terminal and left it there for the length
+/// of a 640 MB transfer. `windows_subsystem` on our own binaries cannot help --
+/// the window belongs to the child.
+///
+/// The flag costs nothing when output is piped, which every call site here does,
+/// and off Windows it is not merely unnecessary but impossible.
+pub fn silent_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    // `mut` is only read by the Windows block below, so a non-Windows build sees
+    // an unused one. The attribute says that rather than restructuring the
+    // function around the platform split.
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Same value src/tray/windows.rs uses to hide the console it would
+        // otherwise inherit when launching the settings window.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 #[cfg(windows)]
 mod platform {
     use std::fs::OpenOptions;
