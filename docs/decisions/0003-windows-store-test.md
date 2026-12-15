@@ -506,6 +506,35 @@ a fix.
   which was not captured. Fix: `ci-windows-bootstrap.ps1` retries the install
   3x (15s apart), logs with `/l*v`, and on final failure prints the log tail
   -- so a persistent 1603 names its cause.
+- Run 4, attempt 4 (2026-12-15) -- THE VERDICT RUN. Every probe green where it
+  counts: `probe token identity: 200`, `probe token codesigning: 200` (the
+  corrected global scope) and `probe rest sign: HTTP 202 accepted` -- the
+  service ACCEPTED a sign submission from this identity for
+  `mywaresigning`/`mywaresigning-public`. The service-side 403 class (6042077)
+  and the identity-association suspect are excluded; the loader experiment
+  (dlib folder on PATH and as CWD) did not help; the same 3x
+  `SignTool Error: Access is denied.` followed. CONCLUSION: the
+  signtool/dlib bridge is the failing layer -- the unresolved public class
+  (6017478, 5877886: REST 202 while the dlib is denied). Kept honest: the
+  probe's LRO capture came back blank (`operation: `) so the operation's final
+  state is unobserved -- 202 proves authorization, not completion.
+  Engine decision (user; offered SafeSign / psign-tool / stay-first-party):
+  "Wire SafeSign now". Field verified first: Microsoft's own `ArtifactSigning`
+  and `AzureCodeSigning` PowerShell modules are signtool+dlib wrappers (their
+  source runs signtool.exe with the dlib -- same bridge), `dotnet/sign` is Key
+  Vault only; the REST-verified options were SafeSign (exact flags known,
+  verify-before-replace) and psign-tool portable (Devolutions; heavier
+  install). Landed: `sign-azure.ps1` signs via SafeSign's
+  `azure-artifact-signing` provider with a token minted for
+  https://codesigning.azure.net (client secret stays off the command line) and
+  keeps `signtool verify /pa` as the independent check; the dlib lookup, the
+  /dmdf metadata and the REST A/B probe are gone (git history keeps them); the
+  bootstrap no longer installs the Client Tools MSI, taking the 1603 flake
+  with it. Known gap: SafeSign is third-party MIT code in the signing chain
+  and its version is unpinned -- the run prints "safesign:" with the resolved
+  version; pin it after the first green run.
+- Run 5 -- pending: the SafeSign run. Green means signed exes + zip + MSIX
+  (makeappx/MSIX packing stays unproven until it runs).
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 

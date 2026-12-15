@@ -215,17 +215,13 @@ if ($Signing) {
     Say "signing inventory: signtool=$(ToolState signtool) makeappx=$(ToolState makeappx) makepri=$(ToolState makepri) dotnet=$(ToolState dotnet)"
     Ensure-PackageTools
 
-    $azureMissing = @($azureRequired | Where-Object {
-            [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($_, 'Process'))
-        })
-    if ($azureMissing.Count -eq 0) {
-        Install-ArtifactSigningClientTools
-    } else {
-        # A merge-request job legitimately has none of the protected variables;
-        # it still packages an unsigned MSIX smoke, so only the Client Tools are
-        # skipped.
-        Say "Azure signing is not configured ($($azureMissing -join ', ') unset); not installing the Client Tools"
-    }
+    # The signer is SafeSign over REST (see sign-azure.ps1). The Artifact
+    # Signing Client Tools dlib is unused -- its signtool bridge is broken on
+    # this fleet (0003) -- so its MSI install (the job's flakiest step, one
+    # 1603 already) is gone with it. Find-ArtifactSigningDlib,
+    # Ensure-SigningRuntime and Install-ArtifactSigningClientTools stay for a
+    # possible dlib revert.
+    Say 'signing engine: SafeSign (REST); the Client Tools dlib is not installed'
     Say 'signing prerequisites ready'
     return
 }

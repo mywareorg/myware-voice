@@ -192,18 +192,8 @@ windows-build:
     # Signing prerequisites only: Rust and MSVC come from the build job's stage,
     # not from a second toolchain install.
     - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-bootstrap.ps1 -Signing
-    # The bootstrap runs in its own process, so make the SDK tools and the dlib
-    # visible to the children below through this shell's environment.
-    - |
-      $bin = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WindowsSDKBuildTools" `
-        -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64\\' } |
-        Select-Object -First 1 -ExpandProperty DirectoryName
-      if ($bin) { $env:Path = "$bin;$env:Path"; Write-Host "SDK tools: $bin" }
-      $dlib = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\MicrosoftArtifactSigningClientTools" `
-        -Filter Azure.CodeSigning.Dlib.dll -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-      if ($dlib) { $env:AZURE_CODESIGN_DLIB = $dlib.FullName; Write-Host "signing dlib: $($dlib.FullName)" }
+    # sign-azure.ps1 installs its own signer (SafeSign over REST); signtool
+    # resolves itself through windows-sdk.ps1, so nothing needs PATH surgery.
     # Sign the staged executables, then write the zip and its sidecar. On a tag
     # CI_COMMIT_TAG makes signing required; on a merge request it is a no-op with
     # one line saying the executables are unsigned.
@@ -214,9 +204,10 @@ windows-build:
 
 windows-sign:
   stage: sign
-  # Sign and package the stage windows-build produced, on a fresh VM. The Client
-  # Tools are installed per run: the hosted image does not carry them, and
-  # sign-azure.ps1 throws when Azure.CodeSigning.Dlib.dll is absent.
+  # Sign and package the stage windows-build produced, on a fresh VM. The
+  # signer (SafeSign, REST) installs per run inside sign-azure.ps1: the hosted
+  # image carries neither it nor the SDK tools. The old Client Tools dlib is
+  # unused -- its signtool bridge is broken on this fleet (0003).
   #
   # Optional Azure Trusted Signing (Microsoft "Artifact Signing") is all six or
   # none. On a tag all six are Protected variables and every one is required:
@@ -232,12 +223,10 @@ windows-sign:
   #      complete validation first (days to weeks), so start it early.
   #   2. An Entra app registration with a client secret, granted the
   #      "Artifact Signing Certificate Profile Signer" role on that account.
-  #   3. The Artifact Signing Client Tools: ci-windows-bootstrap.ps1 -Signing
-  #      installs them per run from Microsoft's MSI (per-user under
-  #      %LOCALAPPDATA%\Microsoft\MicrosoftArtifactSigningClientTools) and also
-  #      installs Microsoft.Windows.SDK.BuildTools when signtool/makeappx/
-  #      makepri are missing. AZURE_CODESIGN_DLIB is optional and only overrides
-  #      the dlib path.
+  #   3. The signing tools: sign-azure.ps1 installs SafeSign per run from
+  #      nuget.org, and ci-windows-bootstrap.ps1 -Signing installs
+  #      Microsoft.Windows.SDK.BuildTools when signtool/makeappx/makepri are
+  #      missing (signtool verifies, makeappx/makepri pack the MSIX).
   #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
   #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT, AZURE_CODESIGN_ACCOUNT,
   #      AZURE_CODESIGN_PROFILE. Mark all six Protected, and protect main and
