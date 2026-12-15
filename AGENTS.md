@@ -20,9 +20,15 @@
   `config.toml` alone is picked up on the next idle tick, because the daemon
   reloads it when the stamp changes.
 
-- `cargo lint` runs clippy over every target, including the settings window and
-  the integration tests. Run it before committing; it passes clean today, and
-  `cargo lint-strict` is the same command with `-D warnings`.
+- The gate to run before committing, in the order `linux-build` runs it:
+  `cargo fmt --all --check`, then `cargo lint-strict`, then
+  `cargo test --workspace`. `cargo lint` runs clippy over every target,
+  including the settings window and the integration tests, and
+  `cargo lint-strict` is the same command with `-D warnings`, which CI treats
+  as fatal. Mind the asymmetry: `windows-build` runs the tests but **no**
+  formatting check, so rustfmt drift stays invisible until `linux-build` sees
+  it -- four files sat unformatted across several commits that way, and only
+  the Linux job ever complained.
 
 - PowerShell scripts must stay pure ASCII (all of `scripts/*.ps1`). Windows
   PowerShell 5.1 reads a no-BOM UTF-8 script as ANSI, so a typographic dash or
@@ -60,6 +66,11 @@ Rules that have already cost time elsewhere:
   time a 1.5 s load finishes.
 - **Measure, then decide.** `transcribe --json` exists so latency and RSS
   decisions are numbers, not guesses.
+- **Derive test fixtures from `CARGO_PKG_VERSION`, never literals.** The update
+  test asserted that `0.2.1` was newer than `0.2.1` the moment the crate
+  version reached it, and `windows-build` went red on a plain release bump with
+  no product change anywhere near it. A version or a date written into an
+  assertion is a time bomb; move the fixture with the value it is about.
 
 ## Scope
 
