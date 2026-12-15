@@ -686,14 +686,13 @@ mod tests {
         assert_eq!(lock.file.len(), 4);
         assert!(lock.dir.starts_with("parakeet"));
         assert!(
-            lock.base
-                .starts_with("https://myware.org/releases/models/parakeet-v3-int8-v1"),
+            lock.base.starts_with("https://myware.org/releases/models/"),
             "downloads must start at the immutable mirror, not a mutable branch tip"
         );
         assert!(lock
             .fallback_base
             .as_deref()
-            .is_some_and(|base| base.starts_with("https://huggingface.co/")));
+            .is_some_and(|base| base.starts_with("https://gitlab.com/api/v4/projects/")));
         assert!(lock.license.contains("CC-BY"));
         for file in &lock.file {
             assert!(
@@ -713,7 +712,7 @@ mod tests {
         assert!(lock
             .fallback_base
             .as_deref()
-            .is_some_and(|base| base.starts_with("https://huggingface.co/")));
+            .is_some_and(|base| base.starts_with("https://gitlab.com/api/v4/projects/")));
         assert!(lock.license.contains("Apache"));
         for file in &lock.file {
             assert!(

@@ -406,3 +406,26 @@ release-store:
     project: mywareorg/myware-store
     branch: main
     strategy: depend
+
+# Seed our own Generic Package Registry from the verified R2 mirror, so the
+# durable copy of the models stops depending on Hugging Face. That is the
+# arrangement myware-scribe already uses (core/src/models.rs MIRROR_BASE,
+# packages/generic/myware-models). Upstream has re-pushed encoder.int8.onnx
+# twice and the second time broke every download until a new release; once the
+# bytes are in our registry that class of failure is gone.
+#
+# Manual, because it moves ~730 MB over the network -- the same reason
+# myware-scribe's publish-models is manual. Needs MODELS_UPLOAD_TOKEN (masked,
+# `api` scope), and it targets the same myware-models package scribe uses, under
+# a version named for the model revision.
+publish-models:
+  stage: build
+  when: manual
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    MODELS_UPLOAD_TOKEN: $MODELS_UPLOAD_TOKEN
+  script:
+    - test -n "$MODELS_UPLOAD_TOKEN" || { echo "MODELS_UPLOAD_TOKEN is not set"; exit 1; }
+    - npm --prefix ../myware-store ci --cache .npm
+    - node ../myware-store/scripts/publish-models.mjs --to-registry

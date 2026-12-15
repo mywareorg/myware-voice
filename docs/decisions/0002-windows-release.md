@@ -28,7 +28,7 @@ Then, verbatim:
 
 "transcribe" is MyWare Scribe — `gitlab-librewarelive:mywareorg/myware-scribe`,
 "Local, offline speaker diarization and transcription" (its README; its models
-live at `librewarelive/hippo-transcribe-models`, and this project carries
+live at `librewarelive/myware-transcribe-models` (it was `hippo-transcribe-models`
 `hippo_voice` build artefacts from before the rename). The mirror source named
 here is `myware-scribe/.gitlab-ci.yml`. "That pipeline" is read as the mirror
 source; the resulting pipeline is held to the same three tests.

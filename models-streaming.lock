@@ -11,9 +11,10 @@ dir = "streaming-zipformer-en-int8"
 # `resolve/main` is a mutable branch tip and upstream re-pushes have broken
 # installs). This base is where `myware-voice model download --streaming` starts.
 base = "https://myware.org/releases/models/streaming-zipformer-en-int8-v1"
-# Documented upstream mirror, tried only when `base` fails. Informational: it
-# drifts, and a mismatch is a clean failure rather than an accepted file.
-fallback_base = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main"
+# Durable copy in OUR registry: GitLab's Generic Package Registry, immutable per
+# version. Tried only when `base` fails. Pinned by numeric project id so a later
+# move of the project needs no new release.
+fallback_base = "https://gitlab.com/api/v4/projects/90360109/packages/generic/myware-models/streaming-zipformer-en-int8-v1"
 license = "Apache-2.0"
 attribution = "k2-fsa/icefall streaming zipformer (en-2023-06-26); ONNX export by k2-fsa/sherpa-onnx"
 
