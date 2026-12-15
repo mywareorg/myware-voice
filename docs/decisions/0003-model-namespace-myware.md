@@ -69,9 +69,20 @@ stores failed at once: the mirror was empty and the fallback had drifted.
   --help` in 4.173.1 shows only content-type options. Large objects need the
   **S3-compatible endpoint with multipart**, which `rclone` (v1.76.0, installed)
   does. That needs R2 S3 credentials (access key + secret + session token).
-- The registry project is `wuphysics87/myware-transcribe-models` (id `90360109`).
-  `librewarelive` is a **separate user account**, not a group, and this token has
-  no membership on `librewarelive/hippo-transcribe-models`
-  (`permissions: null`, `members/all` → `404`), so nothing can be uploaded there.
-  Because URLs are id-pinned, transferring `90360109` under `librewarelive` later
-  is a pure improvement and needs no code change.
+- The registry project is `librewarelive/myware-transcribe-models` (id `90361083`),
+  in the **same account** that owns `hippo-transcribe-models` — so the new name
+  sits beside the old one exactly as intended.
+  Correction to an earlier reading of this: `librewarelive` is a *user* namespace,
+  which is why `groups/librewarelive` answers 404 — there is no such group, and
+  that said nothing about access. The `glab-cli` token (`gitlab-librewarelive-token`)
+  in fact acts **as** `librewarelive`, and carries `api` and `write_registry`.
+  The 403 on package uploads was therefore not a scope problem: it was
+  **ownership** — the first project I created (`90360109`) landed under
+  `wuphysics87`, where `librewarelive` is not a member. Two earlier readings of
+  that token were wrong and are recorded here because both were confident:
+  the scope list was truncated mid-word at `write_registry`, which looked like a
+  lack of write scope; and the wrong-header hypothesis (`PRIVATE-TOKEN` vs
+  `Bearer`) was tested and rejected — both shapes 403 against the wrong project.
+- `wuphysics87/myware-transcribe-models` (id `90360109`) is an **unreferenced
+  stray** created under the wrong account and can be deleted. Deleting it also
+  retires the project runner token that was exposed in an API response earlier.
