@@ -164,6 +164,48 @@ left in R5; R6 = versioned compile; R7 = P4 + publish).
   itself is elevated. Neither is verifiable on Linux — Windows has only been
   compiled and type-checked, never run.
 
+## Amendment — 2026-12-15: model install UX (auto-download on first run)
+
+Motivation, verbatim:
+
+> from an end user standpoint. what does the model install experience look
+> like/behave as? Do they download the .msix, double click, and it installs the
+> models in the application? The reason I ask is that here we are using
+> commandline commands to install the model. I want to make sure the end user
+> experience is "clean"
+
+The question asked (2026-12-15), verbatim: "How should first-run model install
+work for end users?" The answer chosen, verbatim:
+
+> Auto-download on first run with a status bar indicating download progress
+
+What it replaces: the CLI-only model step. Today the flow is install MSIX ->
+first launch -> notification "MyWare Voice has no model" naming
+`myware-voice model download` (src/daemon.rs:1703, README:349) -> the user must
+open a terminal. The settings window only displays state
+(settings/src/main.rs:999) and has no download action.
+
+Design shape:
+
+1. The daemon owns the download (it owns the model): when the model is absent
+   at startup it downloads automatically via `model::download` (resumable,
+   checksummed, 640 MB) on a worker thread, instead of only notifying.
+2. Progress is published for display: the settings window gains a status bar
+   ("Downloading model -- 42%") driven by that state, and its `Model:` line
+   flips to Present when done.
+3. Failure UX: the existing "MyWare Voice has no model" notification returns
+   on failure, the download retries on the next daemon start (resumable), and
+   `myware-voice model download` stays as the manual path; `doctor` keeps
+   naming it.
+4. Out of scope: the streaming (word-by-word, Pro) model keeps its existing
+   flow; bundling stays impossible per 0001 (models are never redistributed).
+
+Sequencing: this changes the shipped binary, so it lands BEFORE R6 and the
+gate policy applies -- a local pre-version compile + full suite + smoke on the
+Windows box, the smoke now exercising the auto-download and one dictation
+round-trip (which also closes R4's residual). rc3's rehearsal artefacts stay
+valid as the sign-chain proof (Run 9); the release artefacts come from R6.
+
 ## Session record — 2026-12-14 (release mechanics + P4 recon)
 
 Appended while `v0.2.0-rc3` (pipeline 3198249403) queued behind rc2. Facts
