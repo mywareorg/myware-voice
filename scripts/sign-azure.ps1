@@ -341,6 +341,14 @@ if ($appxFiles.Count -gt 0) {
     }
     Write-Host "psign-tool: $psignExe (pinned 0.11.0, sha256-verified)"
 
+    # psign's flag names come from Devolutions/psign src/cli.rs (clap derive):
+    # --timestamp-digest is the RFC3161 digest (/td) and is REQUIRED alongside
+    # --timestamp-url, --description is native /d, and the correlation id is
+    # what a support ticket needs to find the attempt in the service log. (A
+    # first attempt passed SafeSign's --timestamp-hash name here and was
+    # rejected -- 0003, Run 7.)
+    $correlation = ''
+    if ($env:CI_JOB_ID) { $correlation = "gitlab-$($env:CI_PIPELINE_ID)-$($env:CI_JOB_ID)" }
     Write-Step "signing MSIX with Azure Trusted Signing via psign-tool REST ($profile)"
     foreach ($file in $appxFiles) {
         $psignArgs = @('--mode', 'portable', 'sign',
@@ -349,8 +357,11 @@ if ($appxFiles.Count -gt 0) {
             '--artifact-signing-profile-name', $profile,
             '--artifact-signing-access-token', $signingToken,
             '--timestamp-url', 'http://timestamp.acs.microsoft.com/',
-            '--timestamp-hash', 'sha256',
-            '--digest', 'sha256', $file)
+            '--timestamp-digest', 'sha256',
+            '--digest', 'sha256',
+            '--description', $Description)
+        if ($correlation) { $psignArgs += @('--artifact-signing-correlation-id', $correlation) }
+        $psignArgs += $file
         & $psignExe @psignArgs | Out-Host
         if ($LASTEXITCODE -ne 0) {
             throw "psign-tool sign failed with $LASTEXITCODE on $file. Its output above carries the :sign operation status; service-side causes are listed at learn.microsoft.com/azure/artifact-signing/faq"

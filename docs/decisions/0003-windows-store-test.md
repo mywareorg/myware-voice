@@ -571,8 +571,22 @@ a fix.
   sign-azure.ps1 (PE -> SafeSign as proven, MSIX/AppX -> psign-tool pinned by
   sha256), each tool's download gated to the files it actually signs. Known
   gap updated: two third-party signers in the chain, each pinned and checked.
-- Run 7 -- pending: the hybrid run. Green means the full set: signed exes,
-  signed msix, zip + sidecars, uploaded on the success path.
+- Run 7 (2026-12-15) -- the hybrid pipeline ran its whole length except one
+  flag name: PEs signed + `signtool verify /pa` verified 3/3 again, zip +
+  sidecar written, makeappx pack + unpack-verify green (33 files, SHA-256
+  2c0567e9...), psign-tool downloaded and sha256-verified at the pinned hash,
+  then `psign-tool sign` rejected `--timestamp-hash` ("unexpected argument",
+  exit 2). A flag-name bug in the wiring: psign's flag is `--timestamp-digest`
+  (clap derive in Devolutions/psign `src/cli.rs`, visible alias `/td`);
+  `--timestamp-hash` exists only as an internal serde field name. Everything
+  else on the command line parsed. Verified against the source this round
+  (the Strategic-question discipline's verify-flags rule): the sign args also
+  carry `--description` (alias `/d`) and `--artifact-signing-correlation-id`
+  -- both now passed, restoring the description and the support-ticket hook
+  on the MSIX path. Note: psign REQUIRES `--timestamp-digest` alongside
+  `--timestamp-url` for RFC3161 stamping.
+- Run 8 -- pending: same inputs. Expect the msix signed and the full artifact
+  set on the success path.
 
 ### PowerShell 5.1 native-stderr trap class (hit three times today)
 
