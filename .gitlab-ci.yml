@@ -27,14 +27,14 @@ variables:
 # amendment. Keep `ref:` and `inputs.scripts_ref` on the same tag.
 include:
   - project: mywareorg/myware-ci
-    ref: v3
+    ref: v4
     file: /templates/windows-ci.yml
     inputs:
       app: myware-voice
       stage_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -StageOnly
       package_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/package-msix.ps1 -SkipBuild
       stage_glob: dist/*-win-x64
-      scripts_ref: v3
+      scripts_ref: v4
 
 # Windows smoke and release: docs/decisions/0002-windows-release.md and
 # docs/decisions/0003-windows-store-test.md. The shape mirrors
