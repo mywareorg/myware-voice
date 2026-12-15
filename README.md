@@ -4,10 +4,10 @@ Push-to-talk dictation. Press the keybind, speak, press it again: the transcript
 goes to the clipboard and is pasted into the window you were typing in.
 
 Local-only. The audio never leaves the machine; there are no accounts and no
-telemetry. Three things reach the network, each one-time or on your explicit
-ask: the model download, the one-time Pro redemption, and the update check that
-runs only when you press its button. The optional Ollama client talks to
-loopback only.
+telemetry. Three things reach the network, once each: the model download, which
+the daemon runs by itself on first launch, the one-time Pro redemption, and the
+update check that runs only when you press its button. The optional Ollama
+client talks to loopback only.
 
 **Status:** works end to end on sway/Wayland, including streaming dictation
 (`myware-voice stream`). The Windows build compiles and is type-checked but has
@@ -72,7 +72,8 @@ adds the spread: every run, and a summary of min, median, p90 and max.
 
 `model status | verify | download` owns the 640 MB package. `verify` hashes every
 file; `download` resumes a partial file, re-downloads one whose checksum is
-wrong, and refuses to install a bad copy. Add `--streaming` to any of them for
+wrong, and refuses to install a bad copy -- it is also what the daemon runs
+unattended on a first launch. Add `--streaming` to any of them for
 the optional 73 MB word-by-word package; `scripts/fetch-streaming-model.ps1`
 does the same on Windows without the CLI.
 
@@ -93,8 +94,12 @@ sha256sum -c voice-linux-x86_64.tar.gz.sha256
 tar -xzf voice-linux-x86_64.tar.gz
 cd myware-voice-0.2.0-linux-x64
 ./install.sh
-myware-voice model download        # 640 MB, resumable, checksummed
 ```
+
+Then start the daemon. The first launch fetches the 640 MB model on its own --
+resumable and checksummed -- and the settings window shows the percentage while
+it runs; nothing has to be pressed. `myware-voice model download` does the same
+transfer in the foreground, which is the manual way to retry one that failed.
 
 The download name carries no version, because each release replaces the same
 object; the version is the directory inside. `./scripts/package-linux.sh` builds
@@ -343,11 +348,16 @@ a new chord needs a restart. Nothing else does.
 A failed dictation is reported the same way: the reason is in `status` as
 `last error`, it is in the log, and it is a desktop notification, because the
 user's attention is in the window they were typing in. A transcript that lands
-clears it. A missing model is caught at startup rather than at the first press:
+clears it. A missing model is caught at startup rather than at the first press,
+and the daemon starts fetching it there and then: the settings window shows
+`Downloading model -- 42%`, and only a failed attempt interrupts:
 
 ```
 last error: no usable model in /home/me/.local/share/myware-voice/models (missing encoder.int8.onnx, decoder.int8.onnx, joiner.int8.onnx, tokens.txt); run `myware-voice model download`
 ```
+
+That failure is not permanent. The download resumes on the next daemon start, so
+a lost connection costs the transfer its place, not the install.
 
 The decoder runs on its own thread behind a panic boundary: a panic costs one
 dictation — the model is dropped, the reason is reported, and the next press
@@ -639,7 +649,8 @@ build uses `https://myware.org`.
 The settings window's **Check for updates** asks myware.org for the current
 version once, when the button is pressed, and opens <https://myware.org/download>
 in your browser if a newer build is out. Nothing is checked on a schedule, and
-the app never downloads or installs anything itself.
+the app never installs a build itself; the model it downloads on first launch is
+the only thing it fetches without being asked.
 
 ## Windows
 
@@ -647,8 +658,10 @@ Install for the current user from the release folder — no administrator rights
 
 ```powershell
 .\install.ps1
-myware-voice model download
 ```
+
+The first launch downloads the 640 MB model by itself, with the percentage in the
+settings window; `myware-voice model download` is only the manual retry.
 
 `install.ps1` copies all three executables and the runtime DLLs to
 `%LOCALAPPDATA%\Programs\myware-voice`, adds that folder to the user `PATH`,

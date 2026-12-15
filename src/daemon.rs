@@ -80,6 +80,59 @@ fn fake_model() -> Option<String> {
     crate::compat::var("FAKE_MODEL").filter(|text| !text.is_empty())
 }
 
+/// Fetch the model in the background, because a first run must not need a
+/// terminal and must not need a button (0003, amendment 2026-12-15).
+///
+/// Nothing is said while it works: the settings window reads the percentage the
+/// downloader publishes beside the model files, and a press during the download
+/// reports the missing model through the decoder's own failure path. Only a
+/// failure interrupts, and the download is resumable, so a failure is also the
+/// retry -- the next start picks the transfer up where this one stopped.
+fn spawn_model_download(dir: PathBuf, problem: String, status: Arc<Mutex<Status>>) {
+    let boot_problem = problem.clone();
+    let spawned = thread::Builder::new()
+        .name("model-download".into())
+        .spawn(move || {
+            note(&format!("model: downloading into {}", dir.display()));
+            let mut progress = |name: &str| note(&format!("model: fetching {name}"));
+            match crate::model::download(&dir, &mut progress) {
+                Ok((files, bytes)) => {
+                    note(&format!(
+                        "model: fetched {files} file(s), {} MiB, into {}",
+                        bytes / (1 << 20),
+                        dir.display()
+                    ));
+                    // The reason `status` was carrying is no longer true. Only
+                    // that same reason is cleared, so a later failure of another
+                    // kind is not wiped out.
+                    if let Ok(mut view) = status.lock() {
+                        if view.last_error.as_deref() == Some(boot_problem.as_str()) {
+                            view.last_error = None;
+                        }
+                    }
+                }
+                Err(error) => {
+                    let detail = format!("{error:#}");
+                    note_error(&format!("model: download failed: {detail}"));
+                    if let Ok(mut view) = status.lock() {
+                        view.last_error = Some(detail);
+                    }
+                    // The same notification as before: it names the manual
+                    // command, which stays the fallback rather than the flow.
+                    if !fake_delivery() {
+                        inject::notify("MyWare Voice has no model", &boot_problem);
+                    }
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        note_error(&format!("model: could not start the download thread: {error}"));
+        if !fake_delivery() {
+            inject::notify("MyWare Voice has no model", &problem);
+        }
+    }
+}
+
 /// Report a problem to the terminal and to the log file.
 fn note(message: &str) {
     eprintln!("{message}");
@@ -1696,14 +1749,6 @@ pub fn run(model_dir: PathBuf) -> Result<()> {
             .map(|note| format!("licence: {note}"));
     }
 
-    if let Some(problem) = &model_problem {
-        // The one failure worth interrupting for: without a model nothing works,
-        // and the fix is a command the user has to be told.
-        if !fake_delivery() {
-            inject::notify("MyWare Voice has no model", problem);
-        }
-    }
-
     // A tray is a convenience: on Linux its absence (no StatusNotifier host) must
     // not stop the daemon, which is why that implementation logs instead of
     // failing. On Windows the icon is also the only way back to the window, so a
@@ -1732,6 +1777,13 @@ pub fn run(model_dir: PathBuf) -> Result<()> {
                 .expect("the default streaming chord is valid")
         });
         crate::hotkey::spawn(events_tx.clone(), chord, stream, Arc::clone(&status))?;
+    }
+
+    // The model has to install itself: no button, no terminal. Started once the
+    // tray and the hotkey own their threads, and before `model_dir` is handed to
+    // the decoder, so nothing else is racing the first 640 MB.
+    if let Some(problem) = &model_problem {
+        spawn_model_download(model_dir.clone(), problem.clone(), Arc::clone(&status));
     }
 
     let decoder_events = events_tx.clone();

@@ -198,6 +198,9 @@ struct Settings {
     /// What the history pane is filtered to.
     history_filter: String,
     model_state: String,
+    /// The model install the daemon is running right now, if it is running one.
+    /// Read from the file the downloader publishes; see `model::downloading`.
+    download: Option<model::Downloading>,
     hotkey_draft: String,
     hotkey_error: Option<String>,
     stream_draft: String,
@@ -244,21 +247,13 @@ impl Settings {
         devices.extend(capture::input_devices().unwrap_or_default());
 
         // Presence only, not hashes: boot must not block the first frame on 640 MB
-        // of SHA-256. `myware-voice model verify` is the command that hashes.
-        let model_state = match model::resolve_dir() {
-            Ok(dir) => match model::inspect(&dir, false) {
-                Ok(rows)
-                    if rows
-                        .iter()
-                        .all(|(_, state, _)| *state == model::State::Present) =>
-                {
-                    format!("installed at {}", dir.display())
-                }
-                Ok(_) => format!("incomplete at {}", dir.display()),
-                Err(error) => format!("unreadable: {error}"),
-            },
-            Err(error) => format!("missing: {error}"),
-        };
+        // of SHA-256. `myware-voice model verify` is the command that hashes. The
+        // wording lives in `model` so the daemon's log and this line cannot drift.
+        let model_state = model::state_line();
+        // A first run downloads the model by itself, so this line follows the
+        // progress the downloader publishes beside the model files. `None` when
+        // nothing is downloading, which is the case for almost every launch.
+        let download = model::downloading_now();
 
         let entries = load_entries(&config);
         // The tray opens a specific pane; without a window manager there is no
@@ -289,6 +284,7 @@ impl Settings {
                 history_filter: String::new(),
                 error: config_error,
                 model_state,
+                download,
                 suggestions: Vec::new(),
                 suggest_status: None,
                 suggesting: false,
@@ -613,6 +609,12 @@ impl Settings {
                 if let Some(pane) = take_requested_pane() {
                     self.pane = pane;
                 }
+                // A first run installs the model with no help from this window,
+                // so both lines are read again here: the percentage moves, and
+                // when the transfer lands the state line says installed. Both are
+                // `stat` calls, at the pane request's own 400 ms cadence.
+                self.model_state = model::state_line();
+                self.download = model::downloading_now();
             }
             Message::Copy(index) => {
                 if let Some(entry) = self.entries.get(index) {
@@ -996,9 +998,14 @@ impl Settings {
                 Message::ToggleHistory,
                 scheme,
             ),
-            text(format!("Model: {}", self.model_state))
-                .size(tokens::TEXT_XS)
-                .color(scheme.muted),
+            // One line, not two: while the install runs, the percentage is the
+            // whole story, and "incomplete at ..." beside it would only repeat it.
+            match &self.download {
+                Some(running) => text(running.label()),
+                None => text(format!("Model: {}", self.model_state)),
+            }
+            .size(tokens::TEXT_XS)
+            .color(scheme.muted),
         ]
         .spacing(tokens::SPACE_MD)
         .width(Length::Fill);

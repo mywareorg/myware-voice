@@ -7,6 +7,9 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -148,6 +151,26 @@ pub fn verify_streaming(dir: &Path) -> Result<bool> {
     Ok(inspect_streaming(dir, true)?
         .into_iter()
         .all(|(_, state, _)| state == State::Present))
+}
+
+/// One line for the settings window: where the model is, or why there is none.
+///
+/// Built here rather than in the window so the daemon, the window and the
+/// progress file cannot drift apart in what they call the same state. Presence
+/// only, never a hash: the window reads this every few hundred milliseconds and
+/// must not read 640 MB to do it.
+pub fn state_line() -> String {
+    let dir = match resolve_dir() {
+        Ok(dir) => dir,
+        Err(error) => return format!("missing: {error}"),
+    };
+    match inspect(&dir, false) {
+        Ok(rows) if rows.iter().all(|(_, state, _)| *state == State::Present) => {
+            format!("installed at {}", dir.display())
+        }
+        Ok(_) => format!("incomplete at {}", dir.display()),
+        Err(error) => format!("unreadable: {error}"),
+    }
 }
 
 /// Why this directory cannot be used as a model, if it cannot.
@@ -299,6 +322,231 @@ fn is_sha256_hex(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Where a running download publishes how far it has got, beside the model files.
+///
+/// A file rather than a value in the daemon: the settings window is a separate
+/// process, and the model directory is the one place the two already agree on,
+/// so this needs no new endpoint and no protocol. It is advisory throughout -- a
+/// missing, stale or torn file costs a line of text, never a decision.
+pub const PROGRESS_NAME: &str = "download-progress";
+
+/// How old a progress file may be before it is treated as stale. The writer
+/// rewrites it every half second while a transfer runs; the legitimate gaps
+/// (hashing a finished 600 MB file before its rename) are seconds, not minutes.
+const PROGRESS_STALE: Duration = Duration::from_secs(20);
+
+/// How often the meter rewrites the file.
+const PROGRESS_EVERY: Duration = Duration::from_millis(500);
+
+/// A download in progress, as the window reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Downloading {
+    pub done: u64,
+    /// `None` while the mirror has not said how large the transfer is.
+    pub total: Option<u64>,
+}
+
+impl Downloading {
+    /// The percentage, capped at 99: the last percent is the checksum and the
+    /// rename, and reporting 100 while those still run would be a lie.
+    pub fn percent(&self) -> Option<u8> {
+        let total = self.total?;
+        if total == 0 {
+            return None;
+        }
+        Some((self.done.min(total) * 100 / total).min(99) as u8)
+    }
+
+    /// The status-bar line the window shows.
+    pub fn label(&self) -> String {
+        match self.percent() {
+            Some(percent) => format!("Downloading model -- {percent}%"),
+            None => format!(
+                "Downloading model -- {} MiB so far",
+                self.done / (1 << 20)
+            ),
+        }
+    }
+}
+
+/// The progress a download is publishing right now, if one is running now.
+pub fn downloading(dir: &Path) -> Option<Downloading> {
+    let path = dir.join(PROGRESS_NAME);
+    let stamp = std::fs::metadata(&path).ok()?.modified().ok()?;
+    if !fresh(stamp) {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut fields = text.split_whitespace();
+    let done = fields.next()?.parse().ok()?;
+    let total = match fields.next()? {
+        "-" => None,
+        value => Some(value.parse().ok()?),
+    };
+    Some(Downloading { done, total })
+}
+
+/// The same, for the window: resolved here so the caller needs no path.
+pub fn downloading_now() -> Option<Downloading> {
+    let dir = resolve_dir().ok()?;
+    downloading(&dir)
+}
+
+/// A stamp from the future is a clock that moved, not a stale file.
+fn fresh(stamp: SystemTime) -> bool {
+    match SystemTime::now().duration_since(stamp) {
+        Ok(age) => age <= PROGRESS_STALE,
+        Err(_) => true,
+    }
+}
+
+fn publish(path: &Path, done: u64, total: Option<u64>) {
+    let body = match total {
+        Some(total) => format!("{done} {total}\n"),
+        None => format!("{done} -\n"),
+    };
+    // Temporary then rename, so a read never sees half a line. If the rename
+    // fails (the window holds the file on Windows) the write is attempted in
+    // place: a torn line only costs one tick, because the reader treats a
+    // number it cannot parse as "no download".
+    let temporary = path.with_extension("tmp");
+    if std::fs::write(&temporary, &body).is_ok() && std::fs::rename(&temporary, path).is_ok() {
+        return;
+    }
+    let _ = std::fs::remove_file(&temporary);
+    let _ = std::fs::write(path, body);
+}
+
+/// What the downloader and the meter thread agree on.
+struct MeterState {
+    /// The `.part` file being written right now, if any.
+    current: Option<PathBuf>,
+    /// Bytes of the files this run has already finished.
+    done: u64,
+    /// The whole transfer's size, when the mirror said it up front.
+    total: Option<u64>,
+}
+
+/// Publishes progress while a transfer runs, and takes the file away when the
+/// run ends, so a finished or failed download cannot leave the window saying
+/// "downloading" forever.
+struct Meter {
+    path: PathBuf,
+    shared: Arc<Mutex<MeterState>>,
+    stop: Arc<AtomicBool>,
+    ticker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Meter {
+    fn start(dir: &Path, total: Option<u64>) -> Meter {
+        let path = dir.join(PROGRESS_NAME);
+        let shared = Arc::new(Mutex::new(MeterState {
+            current: None,
+            done: 0,
+            total,
+        }));
+        publish(&path, 0, total);
+        let stop = Arc::new(AtomicBool::new(false));
+        let ticker = {
+            let shared = Arc::clone(&shared);
+            let path = path.clone();
+            let stop = Arc::clone(&stop);
+            std::thread::Builder::new()
+                .name("model-meter".into())
+                .spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(PROGRESS_EVERY);
+                        let (done, total) = {
+                            let state = match shared.lock() {
+                                Ok(state) => state,
+                                Err(_) => return,
+                            };
+                            let partial = state.current.as_deref().map(part_bytes).unwrap_or(0);
+                            (state.done + partial, state.total)
+                        };
+                        publish(&path, done, total);
+                    }
+                })
+                .ok()
+        };
+        Meter {
+            path,
+            shared,
+            stop,
+            ticker,
+        }
+    }
+
+    /// The transfer that is running now, so its bytes count before it is a
+    /// finished file.
+    fn begin(&self, part: &Path) {
+        if let Ok(mut state) = self.shared.lock() {
+            state.current = Some(part.to_path_buf());
+        }
+    }
+
+    /// Count a finished file before it is renamed. In that order no tick can see
+    /// a moment where neither the `.part` nor the count includes it, which would
+    /// make the percentage fall.
+    fn finish(&self, bytes: u64) {
+        if let Ok(mut state) = self.shared.lock() {
+            state.done += bytes;
+            state.current = None;
+        }
+    }
+}
+
+impl Drop for Meter {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(ticker) = self.ticker.take() {
+            let _ = ticker.join();
+        }
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(self.path.with_extension("tmp"));
+    }
+}
+
+/// What the whole transfer will weigh, when the mirror will say.
+///
+/// The lock pins hashes, not sizes, so a percentage needs one `HEAD` per file up
+/// front: four small requests before 640 MB is nothing, and a mirror that will
+/// not answer them costs the percentage rather than the download.
+fn expected_bytes(files: &[&LockedFile], base: &str, fallback: Option<&str>) -> Option<u64> {
+    let mut total = 0u64;
+    for file in files {
+        let size = content_length(&format!("{base}/{}", file.name)).or_else(|| {
+            let fallback = fallback?;
+            content_length(&format!("{fallback}/{}", file.name))
+        })?;
+        total += size;
+    }
+    Some(total)
+}
+
+/// The `Content-Length` of the response that would be sent, if the server gives
+/// one. A redirect chain answers once per hop and the last is the object.
+fn content_length(url: &str) -> Option<u64> {
+    let output = std::process::Command::new("curl")
+        .args(["-fsSIL", "--max-time", "10"])
+        .arg(url)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines()
+        .filter_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            if !name.trim().eq_ignore_ascii_case("content-length") {
+                return None;
+            }
+            value.trim().parse::<u64>().ok()
+        })
+        .next_back()
+}
+
 fn download_with(lock: &Lock, dir: &Path, progress: &mut dyn FnMut(&str)) -> Result<(usize, u64)> {
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
 
@@ -308,23 +556,38 @@ fn download_with(lock: &Lock, dir: &Path, progress: &mut dyn FnMut(&str)) -> Res
         .as_deref()
         .filter(|base| *base != lock.base);
 
-    let mut fetched = 0usize;
-    let mut total_bytes = 0u64;
+    // Which files this run still has to fetch, decided before anything is
+    // published: the meter needs the whole list up front, or the percentage
+    // would have to be re-based every time another file starts.
+    let mut pending: Vec<&LockedFile> = Vec::new();
     for file in &lock.file {
         let target = dir.join(&file.name);
         if target.is_file() && sha256_of(&target)? == file.sha256 {
             continue;
         }
+        pending.push(file);
+    }
+    if pending.is_empty() {
+        return Ok((0, 0));
+    }
 
+    let meter = Meter::start(dir, expected_bytes(&pending, &lock.base, fallback));
+
+    let mut fetched = 0usize;
+    let mut total_bytes = 0u64;
+    for file in pending {
         progress(&file.name);
         let part = dir.join(format!("{}.part", file.name));
+        meter.begin(&part);
         let bytes = fetch_file(&file.name, &file.sha256, &lock.base, fallback, &part)?;
-        std::fs::rename(&part, &target)?;
+        meter.finish(bytes);
+        std::fs::rename(&part, dir.join(&file.name))?;
         fetched += 1;
         total_bytes += bytes;
     }
     Ok((fetched, total_bytes))
 }
+
 
 /// One file, up to three transfers: primary resumed, primary fresh, fallback
 /// fresh. Every attempt is checked against the same pinned hash, including the
