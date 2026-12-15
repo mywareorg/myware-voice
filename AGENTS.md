@@ -4,6 +4,10 @@
 
 - Work on `main`. There is one developer; a tag marks what is releasable, not a
   branch. `dev` is retired.
+- **No merge requests.** The owner's words, verbatim: "why are we having Merge
+  requests? don't have merge requests we own the damn thing". There is one
+  developer and this repository is owned outright; an MR is a review nobody
+  performs. Push to `main` directly and say what changed.
 
 ## Commits
 
