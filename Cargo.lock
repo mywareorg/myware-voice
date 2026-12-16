@@ -2391,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "myware-voice"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2415,7 +2415,7 @@ dependencies = [
 
 [[package]]
 name = "myware-voice-settings"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "iced",
