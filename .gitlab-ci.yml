@@ -459,8 +459,6 @@ release-store:
     forward:
       yaml_variables: false
       pipeline_variables: false
-      dotenv_variables: false
-
 # Seed our own Generic Package Registry from the verified R2 mirror, so the
 # durable copy of the models stops depending on Hugging Face. That is the
 # arrangement myware-scribe already uses (core/src/models.rs MIRROR_BASE,
