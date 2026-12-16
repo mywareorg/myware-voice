@@ -27,14 +27,14 @@ variables:
 # amendment. Keep `ref:` and `inputs.scripts_ref` on the same tag.
 include:
   - project: mywareorg/myware-ci
-    ref: v4
+    ref: v5
     file: /templates/windows-ci.yml
     inputs:
       app: myware-voice
       stage_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -StageOnly
       package_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/package-msix.ps1 -SkipBuild
       stage_glob: dist/*-win-x64
-      scripts_ref: v4
+      scripts_ref: v5
 
 # Windows smoke and release: docs/decisions/0002-windows-release.md and
 # docs/decisions/0003-windows-store-test.md. The shape mirrors
@@ -209,7 +209,7 @@ windows-build:
     # dist/myware-voice-<version>-win-x64. -NoSign leaves the executables
     # unsigned and -NoZip leaves packaging to windows-sign, because this job must
     # not spend 22 minutes on a task a retry can do against its artefacts.
-    - powershell -NoProfile -ExecutionPolicy Bypass -Command "& ./scripts/ci-sccache.ps1; & powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -NoSign -NoZip; $code = $LASTEXITCODE; & ./scripts/ci-sccache.ps1 -Stats; exit $code"
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-sccache.ps1 -Run "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -NoSign -NoZip"
   artifacts:
     when: always
     expire_in: 1 week
