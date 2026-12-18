@@ -50,6 +50,12 @@
   with no certificate step, prove the signature on the actual bytes:
   `unzip -l <msix> | grep AppxSignature.p7x` must find it, and the CI log must
   show `Signed: ...\voice-windows-x64.msix`, not the fallback warning.
+- `scripts/make-test-cert.ps1` / `scripts/remove-test-cert.ps1` are the local
+  MSIX retest path: a self-signed certificate whose subject is read from
+  `packaging/identity.json` (anything else is refused at install), trusted
+  into the LocalMachine stores and removed again by thumbprint only. Developer
+  tooling: never wire a test-cert fallback into `package-msix.ps1`; the
+  honest-unsigned-smoke rule above stands.
 
 ## This app
 

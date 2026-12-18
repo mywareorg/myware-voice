@@ -702,6 +702,13 @@ build left in the package's `LocalCache` is adopted into place on the first
 run. That switch needs the `unvirtualizedResources` capability, which
 sideloading allows; a Store submission would need Microsoft's approval for it.
 
+For a local retest with no Azure signing, `scripts\make-test-cert.ps1` creates
+and trusts a self-signed certificate (elevated PowerShell) whose subject is
+read from `packaging\identity.json` — `Add-AppxPackage` refuses any package
+whose publisher differs from the signing subject — and `package-msix.ps1` then
+signs with it by default. `scripts\remove-test-cert.ps1` takes that trust back
+out afterwards, matching the certificate by thumbprint only.
+
 Three pieces, in order: `build-windows.ps1` stages the executables and runtime,
 `make-msix.ps1` lays the package out, renders
 `packaging\AppxManifest.xml.template`, indexes the tile assets with `makepri`,

@@ -19,6 +19,10 @@ the Windows pipeline builds and signs.
 - `package-msix.ps1 -Install` starts the app instead of naming a command the
   package cannot run; `install.ps1` and `scripts/fetch-model.ps1` stop pointing
   at the wrong model directory or at a manual step the daemon performs itself.
+- `scripts/make-test-cert.ps1` / `scripts/remove-test-cert.ps1`: the local MSIX
+  retest path — a self-signed certificate whose subject is read from
+  `packaging/identity.json`, trusted into the LocalMachine stores, and removed
+  again by thumbprint only.
 
 ## [0.2.0] — 2026-12-14
 
