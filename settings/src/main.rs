@@ -243,6 +243,11 @@ enum Message {
     /// Ask myware.org for the current version. Only ever sent by the button.
     CheckUpdates,
     UpdatesDone(Result<update::Outcome, String>),
+    /// Fetch the speech model and the optional streaming model by hand: what a
+    /// first run does on its own, for the run where that failed or a machine
+    /// that was offline for it. Only ever sent by the button.
+    DownloadModels,
+    ModelsDone(Result<String, String>),
     Refresh,
     /// A pane request arrived from another instance.
     PollRequest,
@@ -269,8 +274,9 @@ struct Settings {
     /// What the history pane is filtered to.
     history_filter: String,
     model_state: String,
-    /// The model install the daemon is running right now, if it is running one.
-    /// Read from the file the downloader publishes; see `model::downloading`.
+    /// The model install running right now, if one is running: the daemon's
+    /// first run or this window's button, both publishing the same file. Read
+    /// from the file the downloader publishes; see `model::downloading`.
     download: Option<model::Downloading>,
     hotkey_draft: String,
     hotkey_error: Option<String>,
@@ -298,6 +304,12 @@ struct Settings {
     update_status: Option<String>,
     update_error: Option<String>,
     checking_updates: bool,
+    /// The model download's own line, kept apart from the update check for the
+    /// same reason the update check is kept apart from the unlock: two of these
+    /// can be on screen at once and only one of them is at fault.
+    models_status: Option<String>,
+    models_error: Option<String>,
+    fetching_models: bool,
 }
 
 impl Settings {
@@ -369,6 +381,9 @@ impl Settings {
                 update_status: None,
                 update_error: None,
                 checking_updates: false,
+                models_status: None,
+                models_error: None,
+                fetching_models: false,
             },
             Task::none(),
         )
@@ -675,6 +690,40 @@ impl Settings {
                     }
                 }
             }
+            Message::DownloadModels => {
+                // No second press while one runs here: two downloaders write
+                // the same `.part` files. A download the daemon owns shows up
+                // in `self.download` through the progress file and counts too.
+                if self.fetching_models || self.download.is_some() {
+                    return Task::none();
+                }
+                self.fetching_models = true;
+                self.models_status = None;
+                self.models_error = None;
+                // `download` spawns `curl` and blocks, so it runs on a plain
+                // thread like `suggest`: the executor thread draws the frames,
+                // and the 400 ms poll reads the percentage the downloader
+                // publishes beside the model files.
+                return Task::perform(
+                    async move {
+                        let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = sender.send(run_model_download());
+                        });
+                        receiver.await.unwrap_or_else(|_| {
+                            Err("download: the worker stopped without a result".to_string())
+                        })
+                    },
+                    Message::ModelsDone,
+                );
+            }
+            Message::ModelsDone(result) => {
+                self.fetching_models = false;
+                match result {
+                    Ok(summary) => self.models_status = Some(summary),
+                    Err(error) => self.models_error = Some(error),
+                }
+            }
             Message::Refresh => self.entries = load_entries(&self.config),
             Message::PollRequest => {
                 if let Some(pane) = take_requested_pane() {
@@ -930,6 +979,35 @@ impl Settings {
             .clone()
             .unwrap_or_else(|| SYSTEM_DEFAULT.to_string());
 
+        // No `on_press` while a download is running: a second one writes the
+        // same `.part` files, whether it was started here or by the daemon's
+        // first run (which the poll reports through `self.download`).
+        let download_button = labelled("Download models")
+            .style(pill_button_secondary)
+            .padding([0, 14]);
+        let download_button = if self.fetching_models || self.download.is_some() {
+            download_button
+        } else {
+            download_button.on_press(Message::DownloadModels)
+        };
+        let models_line = if self.fetching_models {
+            text("Downloading\u{2026}")
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        } else if let Some(error) = &self.models_error {
+            text(error.as_str())
+                .size(tokens::TEXT_XS)
+                .color(scheme.danger)
+        } else if let Some(status) = &self.models_status {
+            text(status.as_str())
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        } else {
+            text("A first run fetches the speech model by itself. This is the same download by hand: it resumes, and it fetches only what is missing or corrupt.")
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted)
+        };
+
         let mut body = column![
             text("Speak, and the transcript lands where you were typing.")
                 .size(tokens::TEXT_SM)
@@ -1071,12 +1149,19 @@ impl Settings {
             ),
             // One line, not two: while the install runs, the percentage is the
             // whole story, and "incomplete at ..." beside it would only repeat it.
-            match &self.download {
-                Some(running) => text(running.label()),
-                None => text(format!("Model: {}", self.model_state)),
-            }
-            .size(tokens::TEXT_XS)
-            .color(scheme.muted),
+            row![
+                match &self.download {
+                    Some(running) => text(running.label()),
+                    None => text(format!("Model: {}", self.model_state)),
+                }
+                .size(tokens::TEXT_XS)
+                .color(scheme.muted),
+                iced::widget::horizontal_space(),
+                download_button,
+            ]
+            .width(Length::Fill)
+            .align_y(iced::Alignment::Center),
+            models_line,
         ]
         .spacing(tokens::SPACE_MD)
         .width(Length::Fill);
@@ -1823,6 +1908,33 @@ fn add_button<'a>(label: &'a str, list: RuleList, scheme: Scheme) -> Element<'a,
         .on_press(Message::AddRule(list))
         .style(segment_button(scheme, false, false, false))
         .into()
+}
+
+/// The blocking half of `Message::DownloadModels`, run off the executor thread.
+///
+/// Both stores, batch first: the batch model is the one every press of the
+/// hotkey needs, and the streaming one is the optional word-by-word companion.
+/// Each call fetches only what is missing or corrupt and resumes a partial
+/// transfer, so a second run costs a walk of the directory and nothing more.
+fn run_model_download() -> Result<String, String> {
+    // The window's progress line comes from the file the transfer publishes,
+    // not from these per-file notes; they would only repeat it.
+    let mut progress = |_name: &str| {};
+    let dir = model::resolve_dir().map_err(|error| format!("{error:#}"))?;
+    let (files, bytes) = model::download(&dir, &mut progress)
+        .map_err(|error| format!("the speech model could not be fetched: {error:#}"))?;
+    let speech = format!("{files} file(s), {} MiB", bytes / (1 << 20));
+    let dir = model::streaming_dir().map_err(|error| format!("{error:#}"))?;
+    let (files, bytes) = model::download_streaming(&dir, &mut progress).map_err(|error| {
+        format!(
+            "the speech model is fetched ({speech}), but the streaming model \
+             could not be: {error:#}"
+        )
+    })?;
+    Ok(format!(
+        "fetched {speech} for the speech model and {files} file(s), {} MiB for the streaming one",
+        bytes / (1 << 20)
+    ))
 }
 
 /// The blocking half of `Message::SuggestStart`, run off the executor thread.

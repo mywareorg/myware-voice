@@ -4,6 +4,14 @@ Notable changes to MyWare Voice. The version matches `Cargo.toml`,
 `settings/Cargo.toml` and `packaging/PKGBUILD`; a release is a `v*` tag that
 the Windows pipeline builds and signs.
 
+## [Unreleased]
+
+### Added
+
+- The settings window has a Download models button beside the model line: the
+  same resumable download a first run performs, by hand — the speech model and
+  the optional streaming model, fetching only what is missing or corrupt.
+
 ## [0.2.7] — 2026-12-18
 
 ### Windows / MSIX
