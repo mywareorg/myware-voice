@@ -1,0 +1,44 @@
+Successfully Completed
+
+
+==> packing C:\Users\wuphy\Documents\myware\myware-voice\dist\voice-windows-x64.msix
+Microsoft (R) MakeAppx Tool
+
+Copyright (C) 2013 Microsoft.  All rights reserved.
+
+
+
+The path (/p) parameter is: "\\?\C:\Users\wuphy\Documents\myware\myware-voice\dist\voice-windows-x64.msix"
+
+The content directory (/d) parameter is: "\\?\C:\Users\wuphy\Documents\myware\myware-voice\dist\myware-voice-0.2.6-win-x64-msix\layout"
+
+Enumerating files from directory "\\?\C:\Users\wuphy\Documents\myware\myware-voice\dist\myware-voice-0.2.6-win-x64-msix\layout"
+
+Packing 32 file(s) in "\\?\C:\Users\wuphy\Documents\myware\myware-voice\dist\myware-voice-0.2.6-win-x64-msix\layout" (content directory) to "\\?\C:\Users\wuphy\Documents\myware\myware-voice\dist\voice-windows-x64.msix" (output file name).
+
+Memory limit defaulting to 8502771712 bytes.
+Using "\\?\C:\Users\wuphy\Documents\myware\myware-voice\dist\myware-voice-0.2.6-win-x64-msix\layout\AppxManifest.xml" as the manifest for the package.
+
+MakeAppx : error: Error info: error C00CEE23: App manifest validation error: The app manifest XML must be valid: Line 20, Column 79, Reason: '>' expected.
+
+
+
+MakeAppx : error: Package creation failed.
+
+MakeAppx : error: 0x80080204 - The specified package format is not valid: The package manifest is not valid.
+
+
+Packing failed at:
+At C:\Users\wuphy\Documents\myware\myware-voice\scripts\make-msix.ps1:179 char:28
++ ... STEXITCODE -ne 0) { throw "makeappx pack failed with $LASTEXITCODE" }
++                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Message: makeappx pack failed with 1
+==> installing C:\Users\wuphy\Documents\myware\myware-voice\dist\voice-windows-x64.msix
+Add-AppxPackage : Cannot find path 'C:\Users\wuphy\Documents\myware\myware-voice\dist\voice-windows-x64.msix' because
+it does not exist.
+At C:\Users\wuphy\Documents\myware\myware-voice\scripts\package-msix.ps1:137 char:5
++     Add-AppxPackage -Path $msix -ForceUpdateFromAnyVersion -ForceAppl ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\wuphy\...indows-x64.msix:String) [Add-AppxPackage], ItemNotFou
+   ndException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.Windows.Appx.PackageManager.Commands.AddAppxPackageCommand
