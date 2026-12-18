@@ -8,7 +8,7 @@
 # the tag, and `prepare` refuses a tree whose Cargo.toml disagrees, so a stale
 # number fails the build instead of shipping a package that calls itself 0.2.0.
 pkgname=myware-voice
-pkgver=0.2.0
+pkgver=0.2.7
 pkgrel=1
 pkgdesc='Push-to-talk dictation for sway/Wayland, with a local speech model'
 arch=('x86_64')

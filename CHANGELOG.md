@@ -4,7 +4,7 @@ Notable changes to MyWare Voice. The version matches `Cargo.toml`,
 `settings/Cargo.toml` and `packaging/PKGBUILD`; a release is a `v*` tag that
 the Windows pipeline builds and signs.
 
-## [Unreleased]
+## [0.2.7] — 2026-12-18
 
 ### Windows / MSIX
 
