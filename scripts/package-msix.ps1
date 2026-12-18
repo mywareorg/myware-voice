@@ -130,7 +130,11 @@ if ($NoCertificate) {
 
 if ($Install) {
     Write-Step "installing $msix"
-    Add-AppxPackage -Path $msix
+    # A fix rebuilt under the same version is the normal case here (a 0.2.x
+    # re-tested before the release bump) and plain Add-AppxPackage refuses it.
+    # ForceUpdateFromAnyVersion accepts a same-version redeploy;
+    # ForceApplicationShutdown replaces a running daemon and settings window.
+    Add-AppxPackage -Path $msix -ForceUpdateFromAnyVersion -ForceApplicationShutdown
     # Start the app through its identity (shell:AppsFolder), not the .exe under
     # WindowsApps: a direct start runs unpackaged and misses the packaged store.
     # The settings window starts the daemon, and the daemon downloads the model
