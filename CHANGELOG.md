@@ -6,6 +6,8 @@ the Windows pipeline builds and signs.
 
 ## [Unreleased]
 
+## [0.2.8] — 2026-12-18
+
 ### Added
 
 - The settings window has a Download models button beside the model line: the
