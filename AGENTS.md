@@ -76,6 +76,15 @@ Rules that have already cost time elsewhere:
   version reached it, and `windows-build` went red on a plain release bump with
   no product change anywhere near it. A version or a date written into an
   assertion is a time bomb; move the fixture with the value it is about.
+- **MSIX and loose installs share one model store.**
+  `desktop6:FileSystemWriteVirtualization` is disabled in
+  `packaging/AppxManifest.xml.template` (with the `unvirtualizedResources`
+  capability and `MinVersion` 18362 that it needs) so a packaged process writes
+  the real `%LOCALAPPDATA%\myware-voice`, where `fetch-model.ps1` and a portable
+  `myware-voice model download` write too; `src/dirs.rs` adopts anything an
+  earlier package stranded in `Packages\...\LocalCache`. Do not re-enable
+  virtualization: it splits the 640 MB model in two and the app reports it
+  cannot find the model (2026-12-18).
 
 ## Scope
 

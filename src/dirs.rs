@@ -8,7 +8,7 @@
 //! directly, so both rule sets can be tested on either platform.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 
@@ -85,22 +85,94 @@ fn with_cache_suffix(family: Family, kind: Kind, root: PathBuf) -> PathBuf {
 
 /// The app root for `kind`, adopting a directory from a previous name when this
 /// generation has not written one yet.
+///
+/// A packaged (MSIX) install can also have written the whole tree into the
+/// package's copy-on-write store rather than here. The manifest disables that
+/// store now (decision 0004), but a package built before it left files there,
+/// so every resolve merges what it finds before the path is handed out.
 fn root_from(
     family: Family,
     kind: Kind,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<PathBuf> {
     let current = resolve_for(family, kind, compat::APP, env)?;
-    if current.exists() {
-        return Ok(current);
-    }
-    for legacy_app in compat::LEGACY_APPS {
-        let legacy = resolve_for(family, kind, legacy_app, env)?;
-        if legacy.exists() {
-            return Ok(compat::adopt_dir(current, legacy));
+    let mut root = current;
+    if !root.exists() {
+        for legacy_app in compat::LEGACY_APPS {
+            let legacy = resolve_for(family, kind, legacy_app, env)?;
+            if legacy.exists() {
+                root = compat::adopt_dir(root, legacy);
+                break;
+            }
         }
     }
-    Ok(current)
+    if family == Family::Windows {
+        for app in std::iter::once(compat::APP).chain(compat::LEGACY_APPS.iter().copied()) {
+            if let Some(shadow) = packaged_shadow(kind, app, env) {
+                merge_up(&shadow, &root);
+            }
+        }
+    }
+    Ok(root)
+}
+
+/// The copy-on-write store an MSIX package redirects AppData writes to.
+///
+/// A packaged process gets a private per-user view of AppData: new files under
+/// `%LOCALAPPDATA%` land in `Packages\<package>\LocalCache\Local`, new files
+/// under `%APPDATA%` in `LocalCache\Roaming`, and only the package sees them.
+/// Nothing outside the package does -- not `fetch-model.ps1`, not a portable
+/// `myware-voice model download` -- which is how a 640 MB model becomes
+/// "missing" to half the processes that look for it. The layout is the
+/// "Default MSIX behavior" table in
+/// <https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization>.
+fn packaged_shadow(
+    kind: Kind,
+    app: &str,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    let local = PathBuf::from(env("LOCALAPPDATA")?);
+    let side = match kind {
+        Kind::Config => "Roaming",
+        _ => "Local",
+    };
+    for entry in std::fs::read_dir(local.join("Packages")).ok()?.flatten() {
+        let shadow = entry.path().join("LocalCache").join(side).join(app);
+        if shadow.is_dir() {
+            return Some(shadow);
+        }
+    }
+    None
+}
+
+/// Move a stranded tree into place, entry by entry.
+///
+/// A single rename of the whole directory would do when the real root is
+/// absent, but it can already exist (a portable install ran first, or a log
+/// line landed before the first resolve), and then the two trees have to become
+/// one. On a file collision the stranded copy wins: it is the state the
+/// packaged install was actually using. What cannot move stays where it is --
+/// the merge is advisory, it runs again on the next resolve, and nothing fails
+/// because of it.
+fn merge_up(from: &Path, to: &Path) {
+    if from == to {
+        return;
+    }
+    let _ = std::fs::create_dir_all(to);
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        if source.is_dir() && target.is_dir() {
+            merge_up(&source, &target);
+            continue;
+        }
+        let _ = std::fs::rename(&source, &target);
+    }
+    // Only takes when empty; a file left behind is tried again next time.
+    let _ = std::fs::remove_dir(from);
 }
 
 fn resolve_for(
@@ -364,5 +436,133 @@ mod tests {
         let empty = env_of(&[]);
         let error = resolve_for(Family::Windows, Kind::State, compat::APP, &empty).unwrap_err();
         assert!(error.to_string().contains("LOCALAPPDATA"));
+    }
+
+    /// A scratch `LOCALAPPDATA` carrying a package copy-on-write store.
+    fn packaged(base: &Path, side: &str, contents: &str) -> (PathBuf, PathBuf) {
+        let local = base.join("Local");
+        let roaming = base.join("Roaming");
+        let shadow = local
+            .join("Packages")
+            .join("SeanWu.MyWareVoice_123")
+            .join("LocalCache")
+            .join(side)
+            .join(compat::APP);
+        std::fs::create_dir_all(&shadow).unwrap();
+        for (name, body) in contents
+            .split(';')
+            .filter(|row| !row.is_empty())
+            .map(|row| {
+                let (name, body) = row.split_once('=').unwrap();
+                (name, body)
+            })
+        {
+            let path = shadow.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        (local, roaming)
+    }
+
+    #[test]
+    fn a_model_stranded_in_the_package_store_is_moved_into_place() {
+        let base = std::env::temp_dir().join(format!("myware-voice-shadow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (local, roaming) = packaged(
+            &base,
+            "Local",
+            "models/parakeet-v3-int8-v2/encoder.int8.onnx=onnx",
+        );
+        let env = env_of(&[
+            ("LOCALAPPDATA", local.to_str().unwrap()),
+            ("APPDATA", roaming.to_str().unwrap()),
+        ]);
+
+        let root = root_from(Family::Windows, Kind::Data, &env).unwrap();
+
+        assert_eq!(root, local.join(compat::APP));
+        assert!(root
+            .join("models/parakeet-v3-int8-v2/encoder.int8.onnx")
+            .is_file());
+        let shadow = local
+            .join("Packages")
+            .join("SeanWu.MyWareVoice_123")
+            .join("LocalCache")
+            .join("Local")
+            .join(compat::APP);
+        assert!(!shadow.exists(), "the stranded copy must move, not copy");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_stranded_copy_merges_into_an_existing_real_directory() {
+        let base = std::env::temp_dir().join(format!("myware-voice-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (local, roaming) = packaged(
+            &base,
+            "Local",
+            "models/parakeet-v3-int8-v2/encoder.int8.onnx=onnx",
+        );
+        let real = local.join(compat::APP);
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("log"), "one\n").unwrap();
+        let env = env_of(&[
+            ("LOCALAPPDATA", local.to_str().unwrap()),
+            ("APPDATA", roaming.to_str().unwrap()),
+        ]);
+
+        let root = root_from(Family::Windows, Kind::Data, &env).unwrap();
+
+        assert_eq!(root, real);
+        assert!(root.join("log").is_file(), "what is already there stays");
+        assert!(root
+            .join("models/parakeet-v3-int8-v2/encoder.int8.onnx")
+            .is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_stranded_copy_wins_a_file_collision() {
+        let base =
+            std::env::temp_dir().join(format!("myware-voice-collision-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (local, roaming) = packaged(&base, "Roaming", "config.toml=packaged");
+        let real = roaming.join(compat::APP);
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("config.toml"), "loose").unwrap();
+        let env = env_of(&[
+            ("LOCALAPPDATA", local.to_str().unwrap()),
+            ("APPDATA", roaming.to_str().unwrap()),
+        ]);
+
+        let root = root_from(Family::Windows, Kind::Config, &env).unwrap();
+
+        assert_eq!(root, real);
+        assert_eq!(
+            std::fs::read_to_string(root.join("config.toml")).unwrap(),
+            "packaged",
+            "the stranded copy is what the packaged install was using"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn no_package_store_leaves_the_root_alone() {
+        let base =
+            std::env::temp_dir().join(format!("myware-voice-noshadow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let local = base.join("Local");
+        let roaming = base.join("Roaming");
+        std::fs::create_dir_all(&local).unwrap();
+        let env = env_of(&[
+            ("LOCALAPPDATA", local.to_str().unwrap()),
+            ("APPDATA", roaming.to_str().unwrap()),
+        ]);
+
+        let root = root_from(Family::Windows, Kind::Data, &env).unwrap();
+
+        assert_eq!(root, local.join(compat::APP));
+        assert!(!root.exists(), "nothing is created just by resolving");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

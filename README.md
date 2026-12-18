@@ -687,6 +687,21 @@ choose More info → Run anyway. That is a signing certificate decision, not a b
 .\scripts\package-msix.ps1 -Install   # and install it
 ```
 
+The install is zero-touch: `-Install` starts the app through its package
+identity, the settings window starts the daemon, and the daemon downloads the
+640 MB model on its own with the percentage in the settings window. The package
+also registers a `myware-voice` command-line alias, so `myware-voice doctor`,
+`myware-voice model download` and `myware-voice licence install` work from any
+terminal exactly as they do for the portable install.
+
+The manifest turns off AppData write virtualization
+(`desktop6:FileSystemWriteVirtualization`, decision 0004), so the model lives in
+one place for every process: `%LOCALAPPDATA%\myware-voice\models`, shared with
+the portable install and `scripts\fetch-model.ps1`. A model an earlier packaged
+build left in the package's `LocalCache` is adopted into place on the first
+run. That switch needs the `unvirtualizedResources` capability, which
+sideloading allows; a Store submission would need Microsoft's approval for it.
+
 Three pieces, in order: `build-windows.ps1` stages the executables and runtime,
 `make-msix.ps1` lays the package out, renders
 `packaging\AppxManifest.xml.template`, indexes the tile assets with `makepri`,

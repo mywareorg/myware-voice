@@ -81,6 +81,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host ''
 & $client doctor
 Write-Host ''
-Write-Host 'Next: download the speech model once (640 MB)'
+Write-Host 'The daemon downloads the speech model on its first launch (640 MB, once);'
+Write-Host 'the settings window shows the percentage. To fetch it right now instead:'
 Write-Host "  $client model download"
 Write-Host 'Then press the hotkey to dictate.'

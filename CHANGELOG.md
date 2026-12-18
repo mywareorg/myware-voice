@@ -4,6 +4,22 @@ Notable changes to MyWare Voice. The version matches `Cargo.toml`,
 `settings/Cargo.toml` and `packaging/PKGBUILD`; a release is a `v*` tag that
 the Windows pipeline builds and signs.
 
+## [Unreleased]
+
+### Windows / MSIX
+
+- The MSIX package finds the Parakeet model (decision 0004). AppData write
+  virtualization is disabled in the manifest, so packaged and loose processes
+  share one model store under `%LOCALAPPDATA%\myware-voice\models`; a copy
+  stranded in the package's `LocalCache` by an earlier build is adopted into
+  place on the first resolve.
+- The package registers a `myware-voice` command-line alias, so the
+  `myware-voice model download` retry that the model errors name actually
+  exists under an MSIX install.
+- `package-msix.ps1 -Install` starts the app instead of naming a command the
+  package cannot run; `install.ps1` and `scripts/fetch-model.ps1` stop pointing
+  at the wrong model directory or at a manual step the daemon performs itself.
+
 ## [0.2.0] — 2026-12-14
 
 First release with a Windows build. The Windows binaries compile and type-check

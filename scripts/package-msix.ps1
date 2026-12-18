@@ -131,8 +131,20 @@ if ($NoCertificate) {
 if ($Install) {
     Write-Step "installing $msix"
     Add-AppxPackage -Path $msix
-    Write-Host "Installed. Start it from the Start menu, then run:" -ForegroundColor Green
-    Write-Host "  myware-voice model download"
+    # Start the app through its identity (shell:AppsFolder), not the .exe under
+    # WindowsApps: a direct start runs unpackaged and misses the packaged store.
+    # The settings window starts the daemon, and the daemon downloads the model
+    # itself (0003), so there is nothing here for the user to run by hand.
+    $identity = Get-Content -Path (Join-Path $root "packaging\identity.json") -Raw | ConvertFrom-Json
+    $package = Get-AppxPackage -Name $identity.packageName
+    if ($package) {
+        Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!$($identity.applicationId)"
+        Write-Host "Installed and started. The first run downloads the 640 MB model." -ForegroundColor Green
+    } else {
+        Write-Host "Installed. Start MyWare Voice from the Start menu;" -ForegroundColor Green
+        Write-Host "the first run downloads the 640 MB model." -ForegroundColor Green
+    }
+    Write-Host "Diagnostics or manual retry: myware-voice doctor, myware-voice model download"
 }
 
 Write-Host ""

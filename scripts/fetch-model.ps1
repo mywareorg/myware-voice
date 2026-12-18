@@ -9,7 +9,9 @@
 #
 # Usage:
 #   .\scripts\fetch-model.ps1
-#   .\scripts\fetch-model.ps1 -Dir "$env:LOCALAPPDATA\myware-voice\models\parakeet-v3-int8"
+#   .\scripts\fetch-model.ps1 -Dir "$env:LOCALAPPDATA\myware-voice\models\<dir>"
+# where <dir> is the `dir = "..."` value in models.lock: that exact name is what
+# the app looks for, and a hand-picked name installs a model nobody finds.
 [CmdletBinding()]
 param(
     [string]$Dir

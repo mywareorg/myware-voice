@@ -9,14 +9,25 @@
 
   Do not add uap10:RuntimeBehavior="win32App". makeappx rejects that value
   alongside EntryPoint (80080204) and rejects Executable without EntryPoint.
+
+  desktop6:FileSystemWriteVirtualization (decision 0004) keeps the model store
+  ONE store: with it disabled, packaged processes write the real
+  %LOCALAPPDATA%\myware-voice, the same place install.ps1,
+  scripts\fetch-model.ps1 and a portable `myware-voice model download` write.
+  Enabled (the default), writes land in Packages\...\LocalCache\Local where
+  nothing outside the package can see them, and the app reports it cannot find
+  the Parakeet model. The element needs the unvirtualizedResources capability
+  and build 18362 (Windows 10 1903); that is why MinVersion is 10.0.18362.0 --
+  below it the element is ignored and the split returns.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 desktop rescap">
+  IgnorableNamespaces="uap uap5 desktop desktop6 rescap">
 
   <Identity
     Name="{{PackageName}}"
@@ -28,12 +39,15 @@
     <DisplayName>{{DisplayName}}</DisplayName>
     <PublisherDisplayName>{{PublisherDisplayName}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
+    <!-- AppData writes go to the unvirtualized location and are visible to
+         processes outside the package (decision 0004). Keep this disabled. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
   </Properties>
 
   <Dependencies>
     <TargetDeviceFamily
       Name="Windows.Desktop"
-      MinVersion="10.0.17763.0"
+      MinVersion="10.0.18362.0"
       MaxVersionTested="10.0.22621.0" />
   </Dependencies>
 
@@ -73,12 +87,29 @@
             Enabled="true"
             DisplayName="{{DisplayName}}" />
         </uap5:Extension>
+
+        <!-- The CLI that every model error names: `myware-voice model download`,
+             `doctor`, `licence install`, `status`. Without this alias an MSIX
+             install has no way to run any of them -- there is no PATH entry and
+             WindowsApps is ACL-locked (decision 0004). -->
+        <uap5:Extension
+          Category="windows.appExecutionAlias"
+          Executable="myware-voice.exe"
+          EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="myware-voice.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
       </Extensions>
     </Application>
   </Applications>
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <!-- Required by desktop6:FileSystemWriteVirtualization above (decision
+         0004). Unvirtualized AppData writes survive uninstall: the downloaded
+         model stays for a reinstall instead of being deleted with the app. -->
+    <rescap:Capability Name="unvirtualizedResources" />
     <!-- Recording without this is silently given silence rather than an error. -->
     <DeviceCapability Name="microphone" />
   </Capabilities>

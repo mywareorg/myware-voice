@@ -132,6 +132,11 @@ left in R5; R6 = versioned compile; R7 = P4 + publish).
   tag-only `signing-preflight`, per-run Client Tools install, and the test-cert
   fallback dropped (0002 amended). Runtime proof is the first `v*` tag
   pipeline. P1's open item is the variables' flags and `v*` tag protection.
+- 2026-12-18 — Clean-box fallout: "myware-voice on windows installed with msix
+  cannot find parkeet model" is diagnosed and fixed as decision 0004 (AppData
+  write virtualization off in the manifest, `LocalCache` adoption,
+  `myware-voice` execution alias). The remaining R5 item is the retest on the
+  clean box.
 
 ## Known gaps called out
 
