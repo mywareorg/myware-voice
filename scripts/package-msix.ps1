@@ -130,6 +130,13 @@ if ($NoCertificate) {
 
 if ($Install) {
     Write-Step "installing $msix"
+    # The pack step must have produced this. Its own failures are loud, but a
+    # caller that merges the error streams can carry on past one (2026-12-18),
+    # and the Add-AppxPackage "path does not exist" that follows hides the real
+    # error printed above it.
+    if (-not (Test-Path -LiteralPath $msix)) {
+        throw "no package at $msix; the pack step above did not produce one. Fix that error first."
+    }
     # A fix rebuilt under the same version is the normal case here (a 0.2.x
     # re-tested before the release bump) and plain Add-AppxPackage refuses it.
     # ForceUpdateFromAnyVersion accepts a same-version redeploy;

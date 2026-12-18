@@ -17,8 +17,8 @@
   Enabled (the default), writes land in Packages\...\LocalCache\Local where
   nothing outside the package can see them, and the app reports it cannot find
   the Parakeet model. The element needs the unvirtualizedResources capability
-  and build 18362 (Windows 10 1903); that is why MinVersion is 10.0.18362.0 --
-  below it the element is ignored and the split returns.
+  and build 18362 (Windows 10 1903), so MinVersion is 10.0.18362.0: below that
+  the element is ignored and the split returns.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -90,7 +90,7 @@
 
         <!-- The CLI that every model error names: `myware-voice model download`,
              `doctor`, `licence install`, `status`. Without this alias an MSIX
-             install has no way to run any of them -- there is no PATH entry and
+             install has no way to run any of them: there is no PATH entry and
              WindowsApps is ACL-locked (decision 0004). -->
         <uap5:Extension
           Category="windows.appExecutionAlias"

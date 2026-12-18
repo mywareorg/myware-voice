@@ -41,6 +41,11 @@
   breaks the parse -- it cost a sign-repair run. Typographic punctuation
   belongs in Markdown only. Check with
   `grep -lP '[^\x00-\x7F]' scripts/*.ps1` (no output = clean).
+- **An XML comment may not contain `--`.** `packaging/AppxManifest.xml.template`
+  is XML, and `--` inside a comment makes `makeappx` fail with `C00CEE23 ...
+  '>' expected` — naming the line but not the cause (it cost the 2026-12-18
+  retest). `make-msix.ps1` parses the rendered manifest with `[xml]` before
+  packing; keep that check.
 
 - **A green `package-msix.ps1` can still hand you an uninstallable MSIX.** When
   Azure Trusted Signing is not configured and there is no `$PfxPath`, it falls

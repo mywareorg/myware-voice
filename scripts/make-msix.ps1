@@ -160,6 +160,11 @@ foreach ($key in $values.Keys) {
     $template = $template.Replace("{{$key}}", [string]$values[$key])
 }
 if ($template -match '\{\{') { throw "The rendered manifest still has placeholders" }
+# Parse before makeappx does. An illegal "--" inside an XML comment, for one,
+# surfaces here with the line and position; makeappx's C00CEE23 names the line
+# but not the cause, which cost a retest once (2026-12-18).
+try { [xml]$template | Out-Null }
+catch { throw "AppxManifest.xml does not parse: $($_.Exception.Message)" }
 Set-Content -Path (Join-Path $layout "AppxManifest.xml") -Value $template -Encoding UTF8
 
 # Windows maps the tile label and the scaled asset variants through
